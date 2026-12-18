@@ -50,29 +50,35 @@
     api('assignmentsGet', m.id).then(function (rows) {
       T.team = rows;
       var card = $('teamCard'); if (!card) return;
-      card.innerHTML = '<h3>Team for this meeting</h3><p class="sub">Who works the check-in. Leaders can always check in.</p><div class="list" style="margin-top:10px">' +
+      card.innerHTML = '<h3>Team for this meeting</h3><p class="sub">Who works the check-in at each venue. Leaders can always check in.</p><div class="list" style="margin-top:10px">' +
         rows.map(function (r, i) {
-          var names = r.team.filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
-          return '<button class="item" data-act="teamOpen" data-i="' + i + '"><div class="t"><div class="n">' + esc(L.centerName(r.centerId)) + '</div><div class="m">' +
-            (r.chosen.length ? esc(names.join(', ')) : 'The whole center team (' + r.team.length + ')') + '</div></div><span class="pill' + (r.chosen.length ? ' g' : '') + '">' +
-            (r.chosen.length ? r.chosen.length + ' chosen' : 'All') + '</span></button>';
+          var own = r.team.filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
+          var help = r.others.filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
+          return '<button class="item" data-act="teamOpen" data-i="' + i + '"><div class="t"><div class="n">' + esc(r.name) + '</div><div class="m">' +
+            esc((own.length ? own.join(', ') : 'The whole ' + r.center + ' team (' + r.team.length + ')') + (help.length ? ' + helpers: ' + help.join(', ') : '')) + '</div></div><span class="pill' + (r.chosen.length ? ' g' : '') + '">' +
+            (own.length ? own.length + ' chosen' : 'All') + (help.length ? ' +' + help.length : '') + '</span></button>';
         }).join('') + '</div>';
     }).catch(function (e) { var c = $('teamCard'); if (c) c.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; });
   }
 
   function teamSheet(i) {
     var r = T.team[i];
-    var body = '<p class="sub" style="margin-top:12px">Tick who works the check-in at <b>' + esc(L.centerName(r.centerId)) + '</b> for ' + esc(T.m.name) + '. Tick nobody to let the whole center team work.</p>' +
-      (r.team.length ? '<div class="checks" style="margin-top:10px">' + r.team.map(function (u) {
-        return '<label class="check"><input type="checkbox" data-u="' + esc(u.id) + '"' + (r.chosen.indexOf(u.id) >= 0 ? ' checked' : '') + '><span>' + esc(u.name) + '<small>' + esc(u.role) + '</small></span></label>';
-      }).join('') + '</div>' : '<p class="state" style="margin-top:12px">No assistants or registrars at this center yet. Add them in Team.</p>');
-    L.openSheet('Team · ' + L.centerName(r.centerId), body, '<button class="btn ghost" data-act="closeSheet">Cancel</button>' + (r.team.length ? '<button class="btn" id="teamSave">Save</button>' : ''));
-    if (!$('teamSave')) return;
+    var box = function (u, sub) { return '<label class="check" data-n="' + esc(String(u.name).toLowerCase()) + '"><input type="checkbox" data-u="' + esc(u.id) + '"' + (r.chosen.indexOf(u.id) >= 0 ? ' checked' : '') + '><span>' + esc(u.name) + '<small>' + esc(sub) + '</small></span></label>'; };
+    var body = '<p class="sub" style="margin-top:12px"><b>' + esc(r.name) + '</b> is run by the <b>' + esc(r.center) + '</b> team. Tick who works its check-in for ' + esc(T.m.name) + '. Tick nobody from ' + esc(r.center) + ' to let the whole team work.</p>' +
+      '<p class="l">' + esc(r.center) + ' team</p>' +
+      (r.team.length ? '<div class="checks">' + r.team.map(function (u) { return box(u, u.role); }).join('') + '</div>' : '<p class="sub">No assistants or registrars at this center yet. Add them in Team.</p>') +
+      (r.others.length ? '<p class="l">Helpers from other centers</p><input id="teamQ" type="search" placeholder="Search a name…" style="margin-bottom:6px"><div class="checks" id="teamOthers">' +
+        r.others.map(function (u) { return box(u, u.role + ' · ' + u.center); }).join('') + '</div>' : '');
+    L.openSheet('Team · ' + r.name, body, '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="teamSave">Save</button>');
+    if ($('teamQ')) $('teamQ').oninput = function () {
+      var q = this.value.trim().toLowerCase();
+      $('teamOthers').querySelectorAll('label.check').forEach(function (l) { l.style.display = !q || l.dataset.n.indexOf(q) >= 0 || l.querySelector('input').checked ? '' : 'none'; });
+    };
     $('teamSave').onclick = function () {
       var btn = this, ids = Array.prototype.map.call($('sheetBox').querySelectorAll('input[data-u]:checked'), function (x) { return x.dataset.u; });
       busy(btn, true);
-      api('assignmentsSave', T.m.id, r.centerId, ids).then(function () {
-        L.closeSheet(); toast(ids.length ? ids.length + ' chosen' : 'The whole team works this meeting'); loadTeam(T.m);
+      api('assignmentsSave', T.m.id, r.venueId, ids).then(function () {
+        L.closeSheet(); toast(ids.length ? ids.length + ' chosen for ' + r.name : 'The whole ' + r.center + ' team works ' + r.name); loadTeam(T.m);
       }).catch(function (e) { busy(btn, false); toast(e.message, true); });
     };
   }
@@ -96,7 +102,7 @@
       (list.length ? list.map(function (x, i) {
         var p = x.person;
         return '<div class="card" style="margin-top:12px"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><h3>' + esc((x.title ? x.title + ' ' : '') + fullName(p)) + '</h3>' +
-          '<p class="sub">' + esc([p.gender, L.centerName(x.centerId)].filter(Boolean).join(' · ')) + '</p><p class="sub">' + line(p) + '</p></div>' +
+          '<p class="sub">' + esc([p.gender, x.venue || L.centerName(x.centerId)].filter(Boolean).join(' · ')) + '</p><p class="sub">' + line(p) + '</p></div>' +
           '<span class="sub" style="font-size:12px">' + esc(String(x.at).slice(0, 16)) + '</span></div>' +
           (x.candidates.length ? '<p class="l" style="margin-top:10px">Is this one of these people?</p>' + x.candidates.map(function (c) {
             return '<div class="item" style="margin-top:6px"><div class="t"><div class="n">' + esc(c.person.name) + ' <span class="pill' + (c.strong ? ' g' : ' a') + '">Same ' + esc(c.why.join(', ')) + '</span>' +

@@ -28,8 +28,8 @@
       return '<div data-q="' + esc(x.id) + '">' + lab + '<input type="' + (x.type === 'date' ? 'date' : x.type === 'number' ? 'number' : 'text') + '" maxlength="200"></div>';
     }).join('');
     frame('<h2>Register yourself</h2><p class="sub" style="margin-top:4px">' + esc([INFO.startDate, INFO.endDate && INFO.endDate !== INFO.startDate ? 'to ' + INFO.endDate : ''].filter(Boolean).join(' ')) +
-      '. A leader at your center confirms you.</p>' +
-      '<label class="l">Your center</label><select id="fCenter"><option value="">Choose…</option>' + INFO.centers.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>'; }).join('') + '</select>' +
+      '. A leader confirms you.</p>' +
+      '<label class="l">Where will you attend?</label><select id="fCenter"><option value="">Choose…</option>' + INFO.venues.map(function (v) { return '<option value="' + esc(v.id) + '">' + esc(v.name + (v.location ? ' · ' + v.location : '')) + '</option>'; }).join('') + '</select>' +
       (INFO.titles.length ? '<label class="l">Title <span class="opt">(optional)</span></label>' + chips('title', INFO.titles) : '') +
       input('fFirst', 'First name') + input('fMiddle', 'Middle name', 'text', false) +
       input('fLast', 'Last name') +
@@ -72,14 +72,14 @@
       answers[id] = v;
       if (qq.required && (!v || (Array.isArray(v) && !v.length))) miss.push(qq.label);
     });
-    if (!val('fCenter')) miss.unshift('Your center');
+    if (!val('fCenter')) miss.unshift('Where you will attend');
     if (!person.first_name) miss.push('First name'); if (!person.last_name) miss.push('Last name');
     if (!person.gender) miss.push('Gender'); if (!person.phone1 && !person.phone2) miss.push('A phone number');
     if (miss.length) { err.textContent = 'Please fill in: ' + miss.join(', ') + '.'; err.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
     err.textContent = ''; SENDING = true; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>Sending…';
-    call('selfRegSubmit', [MID, KEY, { centerId: val('fCenter'), title: picked(app, 'title')[0] || '', person: person, answers: answers, website: val('fWeb') }]).then(function () {
+    call('selfRegSubmit', [MID, KEY, { venueId: val('fCenter'), title: picked(app, 'title')[0] || '', person: person, answers: answers, website: val('fWeb') }]).then(function () {
       var first = person.first_name;
-      frame('<div class="done"><div class="big">✅</div><h2 style="margin-top:10px">Thank you, ' + esc(first) + '!</h2><p class="sub" style="margin-top:8px">Your registration was sent. A leader at your center will confirm it. You do not need to send it again.</p>' +
+      frame('<div class="done"><div class="big">✅</div><h2 style="margin-top:10px">Thank you, ' + esc(first) + '!</h2><p class="sub" style="margin-top:8px">Your registration was sent. A leader will confirm it. You do not need to send it again.</p>' +
         '<button class="btn ghost wide" style="margin-top:16px" id="again">Register someone else</button></div>', 'Registration sent');
       document.getElementById('again').onclick = function () { location.reload(); };
     }).catch(function (e) {

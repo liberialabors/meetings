@@ -1,7 +1,7 @@
 /* LivingSeed Meetings — app (phase 1: single login, team, roles, centers) */
 (function () {
   'use strict';
-  var APP_VERSION = '2.3.0';
+  var APP_VERSION = '2.6.0';
   var CFG = window.LS_CONFIG || {};
   var API_URL = String(CFG.API_URL || '').trim();
   var SESSION_KEY = 'ls_session', LASTWAY_KEY = 'ls_lastWay';
@@ -92,7 +92,23 @@
     USER_ADD: 'Added a person', USER_EDIT: 'Changed a person', USER_ON: 'Switched a person on', USER_OFF: 'Switched a person off',
     ROLE_ADD: 'Created a role', ROLE_EDIT: 'Changed a role', ROLE_DELETE: 'Deleted a role', SHARE_INFO: 'Shared sign-in details', CODE_NEW: 'Gave a new setup code', CENTER_ADD: 'Added a center',
     CENTER_EDIT: 'Changed a center', CENTER_ON: 'Switched a center on', CENTER_OFF: 'Switched a center off', SETUP: 'Setup', SIGN_OUT_ALL: 'Signed out on all phones' };
-  var SCOPES = { national: 'Nationwide', center: 'Own center(s)', either: 'Nationwide or chosen centers' };
+  var SCOPES = { national: 'Nationwide', region: 'Their region(s)', zone: 'Their zone(s)', field: 'Their field(s)', center: 'Own center(s)', either: 'Nationwide or chosen centers' };
+  var AREA_LEVELS = ['region', 'zone', 'field'], AREA_WORD = { region: 'Region', zone: 'Zone', field: 'Field' };
+  /* ---- Region › Zone › Field (from bootstrap) ---- */
+  function geo() { return (S.boot && S.boot.geo) || { areas: [], centerFields: {} }; }
+  function areaById(id) { return geo().areas.filter(function (a) { return a.id === id; })[0]; }
+  function areaPath(id) { var out = [], a = areaById(id), n = 0; while (a && n++ < 5) { out.unshift(a.name); a = areaById(a.parentId); } return out.join(' › '); }
+  function areaWithin(id, list) { var a = areaById(id), n = 0; while (a && n++ < 5) { if (list.indexOf(a.id) >= 0) return true; a = areaById(a.parentId); } return false; }
+  function placeText(x) {   // a person's place: their areas, their centers, or Nationwide
+    if (x.areas && x.areas.length) return x.areas.map(function (a) { return (areaById(a) || {}).name || a; }).join(', ');
+    if (x.centers && x.centers.length) return x.centers.map(centerName).join(', ');
+    return 'Nationwide';
+  }
+  function myPlace() {
+    var me = S.boot.me;
+    if ((me.roles || []).length > 1) return me.roles.map(function (r) { return r.place; }).filter(function (x, i, l) { return x && l.indexOf(x) === i; }).join(', ');
+    return me.national ? 'Nationwide' : me.areaLevel ? me.areaNames.join(', ') : me.centerNames.join(', ');
+  }
 
   /* ---------------- start ---------------- */
   function start() {
@@ -285,7 +301,7 @@
       '<div class="foot">App ' + APP_VERSION + ' · Server ' + esc(S.boot.version) + '</div></aside>' +
       '<div class="main"><header class="top"><div class="row">' +
       (r === 'home' ? '<img class="logo" src="img/logo.webp" alt="">' : '<a class="back" href="#/home" aria-label="Home">' + I.back + '</a>') +
-      '<div style="min-width:0"><h1 id="topTitle">' + esc(r === 'home' ? S.boot.orgName : (TITLES[r] || '')) + '</h1><p>' + esc(me.roleName) + (me.centerNames.length ? ' · ' + esc(me.centerNames.join(', ')) : '') + '</p></div>' +
+      '<div style="min-width:0"><h1 id="topTitle">' + esc(r === 'home' ? S.boot.orgName : (TITLES[r] || '')) + '</h1><p>' + esc(me.roleName) + (me.national ? '' : ' · ' + esc(myPlace())) + '</p></div>' +
       '<a class="chip-me" href="#/account">' + esc(me.name) + '</a></div></header>' +
       '<div class="wrap" id="view"><div class="hint"><span class="spin dark"></span> Loading…</div></div></div></div>' +
       '<nav class="bottom">' + bottom.map(function (x) { return '<a href="#/' + x.r + '" class="' + (x.r === r ? 'on' : '') + '">' + x.i + x.l + '</a>'; }).join('') + '</nav>';
@@ -314,7 +330,7 @@
     if (c.activity) tiles.push(tile('#/activity', I.activity, 'Activity', 'Who did what, when'));
     tiles.push(tile('#/account', I.account, 'Account', 'PIN, sign out'));
     setView('<div class="card hello"><div class="av">' + esc(initials(me.name)) + '</div><div style="min-width:0"><h2>Hello, ' + esc(me.name.split(' ')[0]) + '</h2>' +
-      '<p class="sub">' + esc(me.roleName) + ' · ' + (me.national ? 'Nationwide' : esc(me.centerNames.join(', '))) + '</p></div></div>' +
+      '<p class="sub">' + esc(me.roleName) + ' · ' + esc(myPlace()) + '</p></div></div>' +
       '<div id="installBox">' + installHTML(false) + '</div>' +
       '<div class="grid">' + tiles.join('') + '</div>');
   }
@@ -378,7 +394,7 @@
           u.pendingSetup ? '<span class="pill a">Waiting for first sign-in</span>' : u.hasPin ? '<span class="pill g">PIN set</span>' : u.email ? '<span class="pill b">Google</span>' : '<span class="pill a">No sign-in yet</span>';
         return '<div class="row-item"><button class="item' + (u.status !== 'active' ? ' off' : '') + '" data-act="openUser" data-id="' + esc(u.id) + '"><div class="av">' + esc(initials(u.name)) + '</div>' +
           '<div class="t"><div class="n">' + esc(u.name) + (u.isMe ? ' <span class="pill">You</span>' : '') + '</div><div class="m">' + esc(u.roleName) +
-          (u.centers.length ? ' · ' + esc(u.centers.map(centerName).join(', ')) : ' · Nationwide') + '</div><div style="margin-top:4px">' + st + '</div></div></button>' +
+          ' · ' + esc(placeText(u)) + (u.more && u.more.length ? ' + ' + esc(u.more.map(function (x) { return placeText(x); }).join(' + ')) : '') + '</div><div style="margin-top:4px">' + st + '</div></div></button>' +
           (u.canEdit && u.status === 'active' ? '<button class="share-btn" data-act="shareUser" data-id="' + esc(u.id) + '" aria-label="Send sign-in details to ' + esc(u.name) + '">' + I.share + '<span>Send</span></button>' : '') + '</div>';
       }).join('') : '<div class="hint">No one matches.</div>';
     };
@@ -392,14 +408,40 @@
     var giveRoles = S.cache.roles.filter(function (r) { return r.canGive; });
     if (!giveRoles.length) return toast('You cannot add people.', true);
     var st = { roleId: u ? u.roleId : (giveRoles.filter(function (r) { return r.id === 'REGISTRAR'; })[0] || giveRoles[giveRoles.length - 1]).id,
-      centers: u ? u.centers.slice() : (S.boot.me.national ? [] : S.boot.me.centers.slice(0, 1)),
+      centers: u ? u.centers.slice() : (S.boot.me.national ? [] : S.boot.me.centers.slice(0, 1)), areas: u && u.areas ? u.areas.slice() : [],
+      more: u && u.more ? u.more.map(function (x) { return { roleId: x.roleId, centers: (x.centers || []).slice(), areas: (x.areas || []).slice() }; }) : [],
       extra: u ? u.extra.slice() : [], removed: u ? u.removed.slice() : [], outreach: !!(u && u.outreach) };
     var NAT_TOP = ['SUPER_ADMIN', 'NATIONAL_COORDINATOR', 'ADMIN'];
     var centersAvail = S.cache.centers.filter(function (c) { return c.status === 'active' && (S.boot.me.national || S.boot.me.centers.indexOf(c.id) >= 0); });
 
+    var placeChips = function (role, sel, idx) {
+      var me = S.boot.me, isA = AREA_LEVELS.indexOf(role.scope) >= 0;
+      if (role.scope === 'national') return '<p class="help">Nationwide</p>';
+      if (isA) {
+        var al = geo().areas.filter(function (a) { return a.level === role.scope && (me.national || areaWithin(a.id, me.areas || [])); });
+        return '<div class="chips">' + (al.length ? al.map(function (a) { return '<button type="button" class="ch' + (sel.areas.indexOf(a.id) >= 0 ? ' on' : '') + '" data-act="moreArea" data-i="' + idx + '" data-id="' + esc(a.id) + '">' + esc(a.name) + '</button>'; }).join('') : '<span class="sub">No ' + role.scope + 's yet.</span>') + '</div>';
+      }
+      return '<div class="chips">' + centersAvail.map(function (c) { return '<button type="button" class="ch' + (sel.centers.indexOf(c.id) >= 0 ? ' on' : '') + '" data-act="moreCenter" data-i="' + idx + '" data-id="' + esc(c.id) + '">' + esc(c.name) + '</button>'; }).join('') + '</div>' +
+        (role.scope === 'either' ? '<p class="help">No center ticked = nationwide.</p>' : '');
+    };
+    var moreHTML = function () {
+      return '<div class="more-roles"><p class="l" style="margin-top:16px">Other roles <span class="sub">(the same person, another job somewhere else)</span></p>' +
+        st.more.map(function (x, i) {
+          var r = roleById(x.roleId) || {};
+          return '<div class="card" style="padding:10px 12px;margin-top:8px"><div style="display:flex;gap:8px"><select class="moreRole" data-i="' + i + '">' +
+            giveRoles.map(function (g) { return '<option value="' + esc(g.id) + '"' + (g.id === x.roleId ? ' selected' : '') + '>' + esc(g.name) + '</option>'; }).join('') + '</select>' +
+            '<button type="button" class="btn danger" data-act="moreDel" data-i="' + i + '" aria-label="Remove this role">' + I.x + '</button></div>' +
+            '<div style="margin-top:8px">' + placeChips(r, x, i) + '</div></div>';
+        }).join('') +
+        '<button type="button" class="btn soft" style="margin-top:8px" data-act="moreAdd">' + I.plus + 'Another role</button>' +
+        '<p class="help">Each role works only in its own place.</p></div>';
+    };
     var body = function () {
       var role = roleById(st.roleId) || {};
-      var showCenters = role.scope !== 'national';
+      var isArea = AREA_LEVELS.indexOf(role.scope) >= 0;
+      var showCenters = role.scope !== 'national' && !isArea;
+      var me = S.boot.me;
+      var areasAvail = isArea ? geo().areas.filter(function (a) { return a.level === role.scope && (me.national || areaWithin(a.id, me.areas || [])); }) : [];
       return '<label class="l" for="uName">Name</label><input id="uName" value="' + esc(u ? u.name : '') + '" autocapitalize="words" placeholder="First and last name">' +
         '<label class="l" for="uPhone">Phone number <span class="sub">(for phone + PIN)</span></label><input id="uPhone" inputmode="tel" value="' + esc(u ? u.phone : '') + '" placeholder="0777 123 456">' +
         '<label class="l" for="uEmail">Google email <span class="sub">(for Google sign-in)</span></label><input id="uEmail" type="email" value="' + esc(u ? u.email : '') + '" placeholder="name@gmail.com">' +
@@ -408,9 +450,15 @@
         '<p class="help">' + esc(SCOPES[role.scope] || '') + '</p>' +
         (showCenters ? '<label class="l">Center' + (S.boot.me.national ? 's' : '') + (role.scope === 'either' ? ' <span class="sub">(leave empty for nationwide)</span>' : '') + '</label><div class="chips" id="uCenters">' +
           (centersAvail.length ? centersAvail.map(function (c) { return '<button type="button" class="ch' + (st.centers.indexOf(c.id) >= 0 ? ' on' : '') + '" data-act="toggleCenter" data-id="' + esc(c.id) + '">' + esc(c.name) + '</button>'; }).join('') : '<p class="sub">No centers yet. Add them under Centers first.</p>') + '</div>' : '') +
+        (isArea ? '<label class="l">' + AREA_WORD[role.scope] + (areasAvail.length > 1 ? '(s)' : '') + '</label><div class="chips" id="uAreas">' +
+          (areasAvail.length ? areasAvail.map(function (a) { return '<button type="button" class="ch' + (st.areas.indexOf(a.id) >= 0 ? ' on' : '') + '" data-act="toggleArea" data-id="' + esc(a.id) + '" title="' + esc(areaPath(a.id)) + '">' + esc(a.name) + '</button>'; }).join('')
+            : '<p class="sub">No ' + role.scope + 's yet. Add them under Centers → Structure.</p>') + '</div>' +
+          '<p class="help">They lead every center in it, see its meetings, reports and team, and its outreaches in the Outreach Tracker.</p>' : '') +
         (NAT_TOP.indexOf(st.roleId) >= 0 ? '<p class="help" style="margin-top:14px">' + I.outreach + ' This role is an Admin in the Outreach Tracker automatically.</p>'
           : st.roleId === 'OUTREACH_ONLY' ? '<p class="help" style="margin-top:14px">' + I.outreach + ' Opens the Outreach Tracker only. An Outreach Admin gives their center there.</p>'
+          : isArea ? ''
           : '<label class="notmine" style="margin-top:14px"><input type="checkbox" id="uOutreach"' + (st.outreach ? ' checked' : '') + '><span>Can open the Outreach Tracker<small class="sub" style="display:block;font-size:12.5px">An Outreach Admin then gives their role and center there</small></span></label>') +
+        moreHTML() +
         '<details class="more"' + (st.extra.length || st.removed.length ? ' open' : '') + '><summary>Adjust permissions for this person' + (st.extra.length || st.removed.length ? ' (' + (st.extra.length + st.removed.length) + ' changed)' : '') + '</summary>' +
         '<p class="help" style="margin:6px 0">Start from the role. Give extra permissions, or take some away, for this person only.</p>' + permTweaks(role) + '</details>' +
         (u ? '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px">' +
@@ -447,10 +495,27 @@
       if (open) $('sheetBox').querySelector('details.more').open = true;
       bindRole();
     };
-    var bindRole = function () { $('uRole').addEventListener('change', function () { st.roleId = this.value; st.extra = []; st.removed = []; redraw(); }); };
+    var bindRole = function () {
+      $('uRole').addEventListener('change', function () { st.roleId = this.value; st.extra = []; st.removed = []; redraw(); });
+      Array.prototype.forEach.call($('sheetBox').querySelectorAll('.moreRole'), function (sel) {
+        sel.addEventListener('change', function () { var x = st.more[Number(sel.dataset.i)]; x.roleId = sel.value; x.centers = []; x.areas = []; redraw(); });
+      });
+    };
     openSheet(u ? u.name : 'Add a person', body(), '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="uSave">' + (u ? 'Save changes' : 'Add person') + '</button>');
     bindRole();
     S.sheetHandler = function (act, el) {
+      if (act === 'moreAdd') { st.more.push({ roleId: (giveRoles[giveRoles.length - 1] || {}).id, centers: [], areas: [] }); redraw(); return true; }
+      if (act === 'moreDel') { st.more.splice(Number(el.dataset.i), 1); redraw(); return true; }
+      if (act === 'moreCenter' || act === 'moreArea') {
+        var mx = st.more[Number(el.dataset.i)], list = act === 'moreCenter' ? mx.centers : mx.areas, ix = list.indexOf(el.dataset.id);
+        if (ix >= 0) list.splice(ix, 1); else list.push(el.dataset.id);
+        el.classList.toggle('on'); return true;
+      }
+      if (act === 'toggleArea') {
+        var ai = st.areas.indexOf(el.dataset.id);
+        if (ai >= 0) st.areas.splice(ai, 1); else st.areas.push(el.dataset.id);
+        el.classList.toggle('on'); return true;
+      }
       if (act === 'toggleCenter') {
         var i = st.centers.indexOf(el.dataset.id);
         if (i >= 0) st.centers.splice(i, 1); else st.centers.push(el.dataset.id);
@@ -468,7 +533,7 @@
       if (v.name.trim().length < 2) return toast('Enter the name.', true);
       if (!v.phone.trim() && !v.email.trim()) return toast('Give a phone number or a Google email.', true);
       busy(btn, true);
-      api('userSave', { id: u ? u.id : '', name: v.name, phone: v.phone, email: v.email, roleId: st.roleId, centers: st.centers, extra: st.extra, removed: st.removed, outreach: st.roleId === 'OUTREACH_ONLY' || st.outreach })
+      api('userSave', { id: u ? u.id : '', name: v.name, phone: v.phone, email: v.email, roleId: st.roleId, centers: st.centers, areas: st.areas, more: st.more, extra: st.extra, removed: st.removed, outreach: st.roleId === 'OUTREACH_ONLY' || st.outreach })
         .then(function (r) {
           closeSheet(); toast(u ? 'Saved' : 'Added');
           return loadAll(['users']).then(function () {
@@ -480,7 +545,7 @@
   }
 
   function showUserReadOnly(u) {
-    openSheet(u.name, '<p class="sub" style="margin-top:12px">' + esc(u.roleName) + (u.centers.length ? ' · ' + esc(u.centers.map(centerName).join(', ')) : ' · Nationwide') + '</p>' +
+    openSheet(u.name, '<p class="sub" style="margin-top:12px">' + esc(u.roleName) + ' · ' + esc(placeText(u)) + '</p>' +
       (u.phone ? '<p style="margin-top:12px">📞 <a href="tel:' + esc(u.phone) + '">' + esc(u.phone) + '</a> · <a href="https://wa.me/' + esc(phoneForWa(u.phone)) + '" target="_blank" rel="noopener">WhatsApp</a></p>' : '') +
       (u.email ? '<p style="margin-top:6px">' + esc(u.email) + '</p>' : '') +
       '<p class="help" style="margin-top:14px">' + (u.isMe ? 'This is you. Someone above you can change your role.' : 'Only someone above this person can change them.') + '</p>',
@@ -533,7 +598,7 @@
     var editable = r ? r.canEdit : has('roles.edit');
     var st = { perms: r ? r.perms.slice() : [] };
     var myLevel = S.boot.me.level, isSA = S.boot.me.roleId === 'SUPER_ADMIN';
-    var levels = [2, 3, 4, 5, 6].filter(function (l) { return isSA || l > myLevel; });
+    var levels = [2, 3, 4, 5, 6, 7, 8, 9].filter(function (l) { return isSA || l > myLevel; });
     var groups = {};
     S.boot.catalog.forEach(function (p) { (groups[p.g] = groups[p.g] || []).push(p); });
     var body = (r && r.builtin ? '<p class="help" style="margin-top:12px">Built-in role: its level and who it covers stay fixed. You can change its name and permissions.</p>' : '') +
@@ -569,24 +634,77 @@
   /* ---------------- centers ---------------- */
   function viewCenters() {
     setView('<div class="hint">Loading centers…</div>');
-    loadAll(['centers']).then(renderCenters).catch(failView);
+    Promise.all([loadAll(['centers']), api('areasList').then(function (a) { S.cache.areas = a; })]).then(renderCenters).catch(failView);
   }
+  function refreshGeo() { S.quietCall = true; return api('bootstrap').then(function (b) { S.boot.geo = b.geo; S.boot.centerNames = b.centerNames; }); }
   function renderCenters() {
-    var cs = S.cache.centers, can = S.boot.can.manageCenters;
-    setView('<div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><h2>Centers</h2><p class="sub">' + cs.filter(function (c) { return c.status === 'active'; }).length + ' active</p></div>' +
-      (can ? '<button class="btn" data-act="addCenter">' + I.plus + 'Add center</button>' : '') + '</div>' +
-      '<div class="list">' + (cs.length ? cs.map(function (c) {
+    var cs = S.cache.centers, can = S.boot.can.manageCenters, me = S.boot.me;
+    var areas = (S.cache.areas || []).filter(function (a) { return can || a.status === 'active'; });
+    var kids = function (pid, level) { return areas.filter(function (a) { return a.level === level && (a.parentId || '') === (pid || ''); }).sort(function (a, b) { return a.name.localeCompare(b.name); }); };
+    var centersOf = function (fid) { return cs.filter(function (c) { return (c.fields || []).indexOf(fid) >= 0; }); };
+    // which parts of the tree this person sees: everything (national), or the branches holding their areas or centers
+    var visible = function (a) {
+      if (me.national || can) return true;
+      if ((me.areas || []).some(function (x) { return x === a.id || areaWithin(x, [a.id]) || areaWithin(a.id, [x]); })) return true;
+      return cs.some(function (c) { return (c.fields || []).some(function (f) { return f === a.id || areaWithin(f, [a.id]); }); });
+    };
+    var head = function (a, addLevel) {
+      return '<div class="tr-h"><span class="tr-lv">' + AREA_WORD[a.level] + '</span><button class="tr-name' + (a.status !== 'active' ? ' off' : '') + '" data-act="openArea" data-id="' + esc(a.id) + '">' + esc(a.name) + '</button>' +
+        '<span class="sub tr-meta">' + a.centers + ' center' + (a.centers === 1 ? '' : 's') + (a.leaders.length ? ' · ' + esc(a.leaders.map(function (l) { return l.name; }).join(', ')) : '') + '</span>' +
+        (can && addLevel && a.status === 'active' ? '<button class="btn ghost mini" data-act="addArea" data-level="' + addLevel + '" data-parent="' + esc(a.id) + '">' + I.plus + AREA_WORD[addLevel] + '</button>' : '') + '</div>';
+    };
+    var chip = function (c) { return '<button class="ch' + (c.status !== 'active' ? ' off' : '') + '" data-act="openCenter" data-id="' + esc(c.id) + '">' + esc(c.name) + (c.joint ? ' <span class="pill b" style="padding:1px 6px">joint</span>' : '') + '</button>'; };
+    var regions = kids('', 'region').filter(visible);
+    var tree = regions.map(function (r) {
+      return '<div class="tr-region">' + head(r, 'zone') + kids(r.id, 'zone').filter(visible).map(function (z) {
+        return '<div class="tr-zone">' + head(z, 'field') + kids(z.id, 'field').filter(visible).map(function (f) {
+          var fc = centersOf(f.id);
+          return '<div class="tr-field">' + head(f) + '<div class="chips" style="margin:6px 0 2px 4px">' + (fc.length ? fc.map(chip).join('') : '<span class="sub">No centers yet</span>') + '</div></div>';
+        }).join('') + '</div>';
+      }).join('') + '</div>';
+    }).join('');
+    var loose = cs.filter(function (c) { return !(c.fields || []).length; });
+    setView('<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1"><h2>Centers</h2><p class="sub">' + cs.filter(function (c) { return c.status === 'active'; }).length + ' active</p></div>' +
+      (can ? '<button class="btn ghost" data-act="addArea" data-level="region">' + I.plus + 'Region</button><button class="btn" data-act="addCenter">' + I.plus + 'Center</button>' : '') + '</div>' +
+      (regions.length ? '<div class="card tree" style="margin-top:12px">' + tree + '</div>' : (can ? '<div class="card" style="margin-top:12px"><b>Structure</b><p class="sub" style="margin-top:4px">Add your regions, then their zones and fields, and put each center in its field (a joint center in several fields).</p></div>' : '')) +
+      (loose.length ? '<div class="group-h">' + (regions.length ? 'Not placed in a field yet' : 'Centers') + '</div><div class="list">' + loose.map(function (c) {
         return '<button class="item' + (c.status !== 'active' ? ' off' : '') + '" data-act="openCenter" data-id="' + esc(c.id) + '"><div class="av">' + I.centers.replace('<svg', '<svg width="22" height="22"') + '</div>' +
           '<div class="t"><div class="n">' + esc(c.name) + '</div><div class="m">' + esc([c.location, c.leaders.length ? 'Leader: ' + c.leaders.join(', ') : 'No leader yet', c.team + ' on the team'].filter(Boolean).join(' · ')) + '</div></div>' +
           (c.status !== 'active' ? '<span class="pill r">Switched off</span>' : '') + '</button>';
-      }).join('') : '<div class="hint">' + (can ? 'No centers yet. Add the first one.' : 'No centers yet.') + '</div>') + '</div>');
+      }).join('') + '</div>' : '') +
+      (!cs.length && !regions.length ? '<div class="hint">' + (can ? 'No centers yet. Add the first one.' : 'No centers yet.') + '</div>' : ''));
+  }
+  function openArea(id, level, parentId) {
+    var a = id ? (S.cache.areas || []).filter(function (x) { return x.id === id; })[0] : null;
+    var can = S.boot.can.manageCenters;
+    level = a ? a.level : level; parentId = a ? a.parentId : parentId;
+    var parent = parentId ? (S.cache.areas || []).filter(function (x) { return x.id === parentId; })[0] : null;
+    var body = (parent ? '<p class="sub" style="margin-top:12px">In ' + esc(areaPath(parent.id) || parent.name) + '</p>' : '') +
+      '<label class="l" for="aName">' + AREA_WORD[level] + ' name</label><input id="aName" value="' + esc(a ? a.name : '') + '"' + (can ? '' : ' disabled') + ' placeholder="' + (level === 'region' ? 'e.g. Central Region' : level === 'zone' ? 'e.g. Montserrado East' : 'e.g. Paynesville') + '">' +
+      '<label class="l" for="aNotes">Notes</label><textarea id="aNotes" rows="2"' + (can ? '' : ' disabled') + '>' + esc(a ? a.notes || '' : '') + '</textarea>' +
+      (a ? '<p class="l">Leaders</p><p class="sub">' + (a.leaders.length ? a.leaders.map(function (l) { return esc(l.name + ' (' + l.role + ')'); }).join(', ') : 'None yet. Add them in Team with the role ' + ({ region: 'Regional Coordinator', zone: 'Zonal Leader', field: 'Field Leader' })[level] + '.') + '</p>' : '') +
+      (a && can ? '<div style="margin-top:16px"><button class="btn ' + (a.status === 'active' ? 'danger' : 'soft') + '" data-act="areaStatus" data-id="' + esc(a.id) + '">' + (a.status === 'active' ? 'Switch off' : 'Switch on') + '</button></div>' : '');
+    openSheet(a ? a.name : 'New ' + AREA_WORD[level].toLowerCase(), body, can ? '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="aSave">' + (a ? 'Save' : 'Add') + '</button>' : '<button class="btn ghost" data-act="closeSheet">Close</button>');
+    if (!can) return;
+    $('aSave').onclick = function () {
+      var btn = this; busy(btn, true);
+      api('areaSave', { id: a ? a.id : '', name: $('aName').value, level: level, parentId: parentId || '', notes: $('aNotes').value })
+        .then(function () { closeSheet(); toast('Saved'); return refreshGeo().then(viewCenters); })
+        .catch(function (e) { busy(btn, false); toast(e.message, true); });
+    };
   }
   function openCenter(id) {
     var c = id ? S.cache.centers.filter(function (x) { return x.id === id; })[0] : null;
     var can = S.boot.can.manageCenters;
+    var st = { fields: c ? (c.fields || []).slice() : [] };
+    var fields = geo().areas.filter(function (a) { return a.level === 'field'; }).sort(function (x, y) { return areaPath(x.id).localeCompare(areaPath(y.id)); });
     var counts = c ? Object.keys(c.roleCounts).map(function (k) { return '<span class="pill">' + esc(k) + ': ' + c.roleCounts[k] + '</span>'; }).join(' ') : '';
     var body = '<label class="l" for="cName">Name</label><input id="cName" value="' + esc(c ? c.name : '') + '" placeholder="e.g. Gbarnga"' + (can ? '' : ' disabled') + '>' +
-      '<label class="l" for="cLoc">Location</label><input id="cLoc" value="' + esc(c ? c.location : '') + '" placeholder="County, town or venue"' + (can ? '' : ' disabled') + '>' +
+      (fields.length ? '<label class="l">Field <span class="sub">(tick more than one for a joint center)</span></label><div class="checks" id="cFields">' + fields.map(function (f) {
+        var path = areaPath(f.id).split(' › ');
+        return '<label class="check"><input type="checkbox" data-f="' + esc(f.id) + '"' + (st.fields.indexOf(f.id) >= 0 ? ' checked' : '') + (can ? '' : ' disabled') + '><span>' + esc(f.name) + '<small>' + esc(path.slice(0, -1).join(' › ')) + '</small></span></label>';
+      }).join('') + '</div>' : (c && c.place ? '<p class="l">Place</p><p class="sub">' + esc(c.place) + '</p>' : '')) +
+      '<label class="l" for="cLoc">Location</label><input id="cLoc" value="' + esc(c ? c.location : '') + '" placeholder="County, town or address"' + (can ? '' : ' disabled') + '>' +
       '<label class="l" for="cNotes">Notes</label><textarea id="cNotes" rows="3"' + (can ? '' : ' disabled') + '>' + esc(c ? c.notes : '') + '</textarea>' +
       (c ? '<p class="l">Team</p><div class="chips">' + (counts || '<span class="sub">No one yet. Add people under Team.</span>') + '</div>' : '') +
       (c && can ? '<div style="margin-top:18px"><button class="btn ' + (c.status === 'active' ? 'danger' : 'soft') + '" data-act="toggleCenterStatus" data-id="' + esc(c.id) + '">' + (c.status === 'active' ? 'Switch center off' : 'Switch center on') + '</button>' +
@@ -595,8 +713,10 @@
     if (!can) return;
     $('cSave').onclick = function () {
       var btn = this; busy(btn, true);
-      api('centerSave', { id: c ? c.id : '', name: $('cName').value, location: $('cLoc').value, notes: $('cNotes').value })
-        .then(function () { closeSheet(); toast('Saved'); return loadAll(['centers']).then(renderCenters); })
+      var p = { id: c ? c.id : '', name: $('cName').value, location: $('cLoc').value, notes: $('cNotes').value };
+      if ($('cFields')) p.fields = Array.prototype.map.call($('cFields').querySelectorAll('input:checked'), function (x) { return x.dataset.f; });
+      api('centerSave', p)
+        .then(function () { closeSheet(); toast('Saved'); return refreshGeo().then(viewCenters); })
         .catch(function (e) { busy(btn, false); toast(e.message, true); });
     };
   }
@@ -615,7 +735,8 @@
   /* ---------------- account ---------------- */
   function viewAccount() {
     var me = S.boot.me;
-    setView('<div class="card hello"><div class="av">' + esc(initials(me.name)) + '</div><div style="min-width:0"><h2>' + esc(me.name) + '</h2><p class="sub">' + esc(me.roleName) + ' · ' + (me.national ? 'Nationwide' : esc(me.centerNames.join(', '))) + '</p></div></div>' +
+    setView('<div class="card hello"><div class="av">' + esc(initials(me.name)) + '</div><div style="min-width:0"><h2>' + esc(me.name) + '</h2>' +
+      ((me.roles || []).length > 1 ? me.roles.map(function (r) { return '<p class="sub">' + esc(r.name) + ' · ' + esc(r.place) + '</p>'; }).join('') : '<p class="sub">' + esc(me.roleName) + ' · ' + esc(myPlace()) + '</p>') + '</div></div>' +
       '<div class="card" style="margin-top:12px"><p><b>Sign-in</b></p>' +
       (me.email ? '<p class="sub" style="margin-top:6px">Google: ' + esc(me.email) + '</p>' : '') +
       (me.phone ? '<p class="sub" style="margin-top:4px">Phone: ' + esc(me.phone) + (me.hasPin ? ' · PIN set' : ' · no PIN yet') + '</p>' : '') +
@@ -692,6 +813,13 @@
         if (!confirm('Delete this role?')) return;
         return api('roleDelete', el.dataset.id).then(function () { closeSheet(); toast('Deleted'); return loadAll(['roles']).then(renderRoles); }).catch(function (x) { toast(x.message, true); });
       case 'addCenter': return openCenter(null);
+      case 'addArea': return openArea(null, el.dataset.level, el.dataset.parent || '');
+      case 'openArea': return openArea(el.dataset.id);
+      case 'areaStatus': {
+        var ar = (S.cache.areas || []).filter(function (x) { return x.id === el.dataset.id; })[0];
+        busy(el, true, 'Working…');
+        return api('areaSetStatus', ar.id, ar.status !== 'active').then(function () { closeSheet(); toast('Saved'); return refreshGeo().then(viewCenters); }).catch(function (x) { busy(el, false); toast(x.message, true); });
+      }
       case 'openCenter': return openCenter(el.dataset.id);
       case 'toggleCenterStatus': {
         var c = S.cache.centers.filter(function (x) { return x.id === el.dataset.id; })[0];
@@ -717,7 +845,7 @@
   window.LS = {
     S: S, api: api, esc: esc, initials: initials, toast: toast, busy: busy, setView: setView, failView: failView,
     openSheet: openSheet, closeSheet: closeSheet, I: I, has: has, loadAll: loadAll, centerName: centerName,
-    route: route, sget: sget, sset: sset, phoneForWa: phoneForWa, appUrl: appUrl, progress: progress,
+    route: route, sget: sget, geo: geo, areaPath: areaPath, areaWithin: areaWithin, sset: sset, phoneForWa: phoneForWa, appUrl: appUrl, progress: progress,
     views: {}, hiddenRoutes: [], homeTiles: null, navExtra: null, titles: TITLES, actions: ACTIONS,
     onInstallable: function () { redrawInstall(); }
   };
