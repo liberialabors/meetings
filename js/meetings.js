@@ -15,7 +15,8 @@
     if (b.can.reports) out.push({ r: 'reports', l: 'Reports', i: I.chart });
     return out;
   };
-  L.hiddenRoutes = ['meeting', 'checkin', 'person', 'import', 'duplicates', 'dectypes', 'pending'];
+  L.hiddenRoutes = ['meeting', 'checkin', 'person', 'import', 'duplicates', 'dectypes', 'pending', 'zoom'];
+  L.titles.zoom = 'Zoom links';
   ['meetings', 'meeting', 'checkin', 'people', 'person', 'reports', 'import', 'duplicates', 'dectypes'].forEach(function (k) {
     L.titles[k] = { meetings: 'Meetings', meeting: 'Meeting', checkin: 'Check-in', people: 'People', person: 'Person', reports: 'Reports',
       import: 'Import an old meeting', duplicates: 'Possible duplicates', dectypes: 'Decision types' }[k];
@@ -172,8 +173,8 @@
   /* ================= meetings list ================= */
   L.views.meetings = function () {
     loading('Loading meetings…');
-    Promise.all([api('meetingsList'), loadBasics()]).then(function (r) {
-      var ms = M.meetings = r[0];
+    L.fresh('meetings', function () { return Promise.all([api('meetingsList'), loadBasics()]).then(function (r) { return r[0]; }); }, function (ms) {
+      M.meetings = ms;
       view('<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1"><h2>Meetings</h2><p class="sub">' + ms.length + ' meeting' + (ms.length === 1 ? '' : 's') + '</p></div>' +
         (has('reg.import') ? '<a class="btn ghost" href="#/import">' + I.upload + 'Import</a>' : '') +
         (has('meetings.edit') ? '<button class="btn" data-act="newMeeting">' + I.plus + 'New meeting</button>' : '') + '</div>' +
@@ -183,13 +184,15 @@
             '<div class="m">' + esc([m.startDate, (m.venues && m.venues.length ? m.venues : m.centers.map(centerName)).join(', ')].filter(Boolean).join(' · ')) + '</div></div>' +
             '<div style="text-align:right"><span class="pill ' + st[1] + '">' + st[0] + '</span><div class="sub" style="font-size:12px;margin-top:4px">' + m.registered + ' registered</div></div></a>';
         }).join('') : '<div class="hint">' + (has('meetings.edit') ? 'No meetings yet. Create MLR 2026, or import an old meeting.' : 'No open meetings at your center.') + '</div>') + '</div>');
-    }).catch(fail);
+    });
   };
 
   /* ================= one meeting ================= */
   L.views.meeting = function (id) {
     loading();
-    Promise.all([api('meetingGet', id), loadBasics(), has('rep.all') || has('rep.center') ? api('meetingReport', id).catch(function () { return null; }) : null]).then(function (r) {
+    L.fresh('meeting:' + id, function () {
+      return Promise.all([api('meetingGet', id), loadBasics(), has('rep.all') || has('rep.center') ? api('meetingReport', id).catch(function () { return null; }) : null]).then(function (r) { return [r[0], null, r[2]]; });
+    }, function (r) {
       var m = r[0], rep = r[2];
       setTitle(m.short);
       var st = STATUS[m.status] || ['', ''];
@@ -199,6 +202,7 @@
       if (canCheck) acts.push('<a class="btn wide" href="#/checkin/' + esc(m.id) + '">' + I.check + 'Check-in</a>');
       if (rep) acts.push('<a class="btn soft" href="#/reports/' + esc(m.id) + '">' + I.chart + 'Report</a>');
       if (has('rep.export')) acts.push('<button class="btn soft" data-act="exportMeeting" data-id="' + esc(m.id) + '">' + I.download + 'Excel</button>');
+      if (String(m.id).indexOf('DEMO-') !== 0 && (has('meetings.edit') || has('meetings.assign') || (S.boot.zoomTodo || []).some(function (t) { return t.meetingId === m.id; }))) acts.push('<a class="btn soft" href="#/zoom/' + esc(m.id) + '">' + I.video + 'Zoom</a>');
       if (has('meetings.edit')) acts.push('<button class="btn ghost" data-act="editMeeting" data-id="' + esc(m.id) + '">Edit</button>');
       if (has('reg.import')) acts.push('<a class="btn ghost" href="#/import/' + esc(m.id) + '">' + I.upload + 'Import list</a>');
       if (has('meetings.open')) {
@@ -218,7 +222,7 @@
         (m.status === 'draft' && has('meetings.open') ? '<p class="help" style="margin-top:10px">Registrars see the meeting once it is open.</p>' : '') +
         '<div id="mExtra"></div>');
       if (L.afterMeeting) L.afterMeeting(m);
-    }).catch(fail);
+    });
   };
 
   function meetingEditor(m) {
@@ -266,6 +270,8 @@
         (ms.length ? '<select id="vCopy" style="flex:1;min-width:150px"><option value="">Copy venues from…</option>' + ms.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.short) + '</option>'; }).join('') + '</select>' : '') + '</div>'
         : '<p class="sub">Add centers first (Centers screen).</p>') +
       '<label class="check" style="margin-top:12px"><input type="checkbox" id="mDec"' + (m && m.decisionsOn ? ' checked' : '') + '><span>Record decisions at this meeting<small>Center Leaders and Assistants record them. Registrars never see them.</small></span></label>' +
+      (!m ? '<label class="check" style="margin-top:12px"><input type="checkbox" id="mZoom"><span>Create a Zoom meeting for this<small>One Zoom meeting; each venue gets its own join link. Field leaders fill in the email for their venues.</small></span></label>' +
+        '<div id="mZoomBox" class="hidden" style="padding:2px 0 0 30px">' + (S.boot.zoomReady ? zoomFields({ start: '', duration: 180 }) : '<p class="state warn" style="margin-top:8px">Zoom is not connected yet. The Super Admin uses <b>LivingSeed → Set up Zoom</b> in the Sheet. You can also add Zoom later from the meeting page.</p>') + '</div>' : '') +
       (!m && ms.length ? '<label class="l" for="mCopy">Copy extra questions from</label><select id="mCopy"><option value="">— None —</option>' + ms.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.short) + '</option>'; }).join('') + '</select>' : '') +
       '<p class="l" style="margin-top:18px">Extra questions for this meeting</p><div id="qList"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button type="button" class="btn soft" data-act="qAdd">' + I.plus + 'Add question</button>' +
       '<button type="button" class="btn ghost" data-act="qForm">Copy from a Google Form</button></div>';
@@ -319,6 +325,7 @@
     };
     $('qList').addEventListener('change', function (e) { if (e.target.classList.contains('qtype')) { var o = e.target.closest('.qrow').querySelector('.qopts'); o.style.display = /choice|multi/.test(e.target.value) ? '' : 'none'; } });
     if ($('mCopy')) $('mCopy').addEventListener('change', function () { $('qList').style.opacity = this.value ? .4 : 1; });
+    if ($('mZoom')) $('mZoom').addEventListener('change', function () { $('mZoomBox').classList.toggle('hidden', !this.checked); if (this.checked && $('zStart') && !$('zStart').value && $('mStart').value) $('zStart').value = $('mStart').value + 'T09:00'; });
     $('mSave').onclick = function () {
       var btn = this;
       var venues = $('vList') ? readVs().filter(function (v) { return v.name.trim(); }) : [];
@@ -327,7 +334,13 @@
         venues: venues, decisionsOn: $('mDec').checked };
       if (copy) p.copyFromId = copy; else p.questions = readQs();
       busy(btn, true);
-      api('meetingSave', p).then(function (r) { L.closeSheet(); toast(m ? 'Saved' : 'Meeting created'); M.meetings = null; location.hash = '#/meeting/' + r.id; L.route(); })
+      var zw = !m && $('mZoom') && $('mZoom').checked && S.boot.zoomReady ? readZoomFields() : null;
+      if (zw && !zw.zoomId && !zw.start) { var sd = $('mStart').value; if (sd) zw.start = sd + 'T09:00'; else return toast('Give the Zoom start date and time, or the meeting dates.', true); }
+      api('meetingSave', p).then(function (r) {
+        if (!zw) return r;
+        busy(btn, true, 'Creating the Zoom meeting…');
+        return api('zoomSave', r.id, zw).then(function () { toast('Meeting and Zoom created'); return r; }, function (e) { toast('Meeting created, but Zoom: ' + e.message, true); return r; });
+      }).then(function (r) { L.closeSheet(); if (!zw) toast(m ? 'Saved' : 'Meeting created'); M.meetings = null; location.hash = zw ? '#/zoom/' + r.id : '#/meeting/' + r.id; L.route(); })
         .catch(function (e) { busy(btn, false); toast(e.message, true); });
     };
   }
@@ -692,7 +705,7 @@
           return '<div class="card" style="padding:12px"><b>' + esc(h || '(no heading)') + '</b><div class="sub" style="font-size:12.5px;margin:2px 0 8px">' + esc(sample || 'empty') + '</div>' +
             '<select class="imMap" data-j="' + j + '">' + opts.map(function (k) { return '<option value="' + k + '"' + (IM.mapping[j] === k ? ' selected' : '') + '>' + esc(labels[k]) + '</option>'; }).join('') + '</select></div>';
         }).join('') + '</div>' +
-        '<label class="l" for="imDef">Center for rows without a known center</label><select id="imDef"><option value="">— None: skip those rows —</option>' + (S.cache.centers || []).map(function (c) { return '<option value="' + esc(c.id) + '"' + (IM.def === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select>' +
+        '<label class="l" for="imDef">Center for the rest <span class="sub">(rows with no place, or a place you don\'t choose)</span></label><select id="imDef"><option value="">— None: skip those rows —</option>' + (S.cache.centers || []).map(function (c) { return '<option value="' + esc(c.id) + '"' + (IM.def === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select>' +
         '<div class="acts"><button class="btn ghost" data-act="imBack">Back</button><button class="btn" data-act="imNext2">Next: check</button></div>');
       if ($('imTab')) $('imTab').onchange = function () { IM.source.tab = this.value; imStep1(); };
       return;
@@ -700,7 +713,9 @@
     if (IM.step === 3) {
       var p = IM.prev;
       view('<h2>Check before importing</h2><div class="ci-stats" style="margin-top:10px"><div><b>' + p.linked + '</b><span>Already here (same phone, email or PH Code)</span></div><div><b>' + p.created + '</b><span>New people</span></div><div><b>' + p.check + '</b><span>Same name: check</span></div></div>' +
+        placesHTML(p) +
         (p.sameAsRow ? '<p class="sub" style="margin-top:10px">' + p.sameAsRow + ' row(s) repeat someone earlier in the file and are counted once.</p>' : '') +
+        (p.skippedByYou ? '<p class="sub">' + p.skippedByYou + ' row(s) skipped by your choice under Places.</p>' : '') +
         (p.already ? '<p class="sub">' + p.already + ' are already registered for this meeting and are skipped.</p>' : '') +
         (p.problems.length ? '<details class="more" open><summary>' + p.problems.length + ' row(s) will be skipped</summary>' + p.problems.slice(0, 50).map(function (x) { return '<div class="feed"><div>Row ' + x.row + ' · ' + esc(x.name || '(no name)') + '</div><div class="sub">' + esc(x.reason) + '</div></div>'; }).join('') + '</details>' : '') +
         (p.checks.length ? '<div class="card" style="margin-top:12px"><div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Same name: is it the same person?</b><button class="btn ghost" data-act="imAll" data-v="same">All same</button><button class="btn ghost" data-act="imAll" data-v="new">All new</button></div>' +
@@ -720,6 +735,44 @@
         '<div class="acts" style="justify-content:center"><a class="btn soft" href="#/meeting/' + esc(IM.mid) + '">Open the meeting</a><button class="btn ghost" data-act="imAgain">Import another</button>' + (has('reg.merge') ? '<a class="btn ghost" href="#/duplicates">Check duplicates</a>' : '') + '</div></div>');
     }
   }
+  /* ---- 2.8: Places in your file ---- */
+  function placesHTML(p) {
+    var pls = p.places || []; if (!pls.length) return '';
+    var cs = (S.cache.centers || []).filter(function (c) { return c.status === 'active' && String(c.id).indexOf('DEMO-') !== 0; });
+    var fields = L.geo().areas.filter(function (a) { return a.level === 'field' && String(a.id).indexOf('DEMO-') !== 0; });
+    var open = IM.def ? 0 : pls.filter(function (x) { return x.final === 'open'; }).length;
+    var row = function (x) {
+      var st = x.final === 'open' && IM.def ? '<span class="pill a">→ ' + esc(centerName(IM.def)) + ' (center for the rest)</span>' : x.final === 'open' ? (x.auto === 'unclear' ? '<span class="pill a">Fits more than one</span>' : '<span class="pill r">Not found</span>')
+        : x.final === 'skip' ? '<span class="pill">Skipped</span>' : '<span class="pill g">✓ ' + esc(x.final === 'nat' ? 'National' : x.final === 'new' ? 'New: ' + x.newName : x.final === 'venue' ? x.linked : (x.choice ? centerName(x.choice.slice(2)) : x.linked)) + '</span>';
+      var cur = x.choice === 'NEW' ? 'NEW' : x.choice || '';
+      var sel = '<select class="plSel" data-k="' + esc(x.key) + '">' +
+        (x.auto === 'venue' || x.auto === 'center' ? '<option value=""' + (!cur ? ' selected' : '') + '>✓ ' + esc(x.linked) + ' (found)</option>' : '<option value=""' + (!cur ? ' selected' : '') + '>— Choose —</option>') +
+        (x.options.length ? '<optgroup label="It could be">' + x.options.map(function (o) { return '<option value="C:' + esc(o.id) + '"' + (cur === 'C:' + o.id ? ' selected' : '') + '>' + esc(o.name) + '</option>'; }).join('') + '</optgroup>' : '') +
+        '<optgroup label="Other choices"><option value="NEW"' + (cur === 'NEW' ? ' selected' : '') + '>New center…</option><option value="NAT"' + (cur === 'NAT' ? ' selected' : '') + '>National venue (no center runs it)</option><option value="SKIP"' + (cur === 'SKIP' ? ' selected' : '') + '>Skip these rows</option></optgroup>' +
+        '<optgroup label="Run by a center">' + cs.map(function (c) { return '<option value="C:' + esc(c.id) + '"' + (cur === 'C:' + c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</optgroup></select>';
+      var nw = cur === 'NEW' ? '<div class="plNew" style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap"><input class="plName" data-k="' + esc(x.key) + '" placeholder="New center name, e.g. Kakata" value="' + esc(x.newName || '') + '" style="flex:2;min-width:150px">' +
+        (fields.length ? '<select class="plField" data-k="' + esc(x.key) + '" style="flex:1;min-width:120px"><option value="">Field (optional)</option>' + fields.map(function (f) { return '<option value="' + esc(f.id) + '"' + (x.newField === f.id ? ' selected' : '') + '>' + esc(f.name) + '</option>'; }).join('') + '</select>' : '') +
+        '<button type="button" class="btn soft mini" data-act="plNewOk" data-k="' + esc(x.key) + '">Use</button></div>' : '';
+      return '<div class="plrow"><div class="pltop"><div style="min-width:0"><b>' + esc(x.name) + '</b><div class="sub" style="font-size:12px">' + x.rows + ' row' + (x.rows === 1 ? '' : 's') + '</div></div>' + st + '</div>' + sel + nw + '</div>';
+    };
+    return '<div class="card" style="margin-top:12px"><b>Places in your file</b><p class="sub" style="margin:2px 0 6px">' +
+      (open ? open + ' place' + (open === 1 ? '' : 's') + ' to choose. Until you choose, their rows are skipped. ' : 'Every place is linked. ') + 'Your choices are remembered for the next import of this series.</p>' +
+      pls.map(row).join('') + '</div>';
+  }
+  function placesChanged() {
+    var btn = document.querySelector('[data-act=imCommit]');
+    busy(btn, true, 'Checking…');
+    api('importPreview', { meetingId: IM.mid, source: IM.source, mapping: IM.mapping, defaultCenterId: IM.def, places: IM.places }).then(function (r) { var y = window.scrollY; IM.prev = r; drawImport(); window.scrollTo(0, y); })
+      .catch(function (e) { busy(btn, false); toast(e.message, true); });
+  }
+  document.addEventListener('change', function (e) {
+    var t = e.target; if (!IM || !t.dataset || !t.dataset.k) return;
+    if (t.classList.contains('plSel')) {
+      IM.places = IM.places || {};
+      if (t.value === 'NEW') { var pl = (IM.prev.places || []).filter(function (x) { return x.key === t.dataset.k; })[0]; pl.choice = 'NEW'; pl.final = 'open'; var y = window.scrollY; drawImport(); window.scrollTo(0, y); var inp = document.querySelector('.plName[data-k="' + t.dataset.k + '"]'); if (inp) inp.focus(); return; }
+      IM.places[t.dataset.k] = t.value; placesChanged();
+    }
+  });
   function imStep1() {
     var btn = document.querySelector('[data-act=imNext1]');
     busy(btn, true, 'Reading the list…');
@@ -755,12 +808,15 @@
     IM.mapping = readMapping(); IM.def = $('imDef').value;
     if (IM.mapping.indexOf('first_name') < 0 && IM.mapping.indexOf('full_name') < 0) return toast('Choose which column is the first name (or full name).', true);
     busy(btn, true, 'Matching…');
-    api('importPreview', { meetingId: IM.mid, source: IM.source, mapping: IM.mapping, defaultCenterId: IM.def }).then(function (r) { IM.prev = r; IM.step = 3; drawImport(); window.scrollTo(0, 0); })
+    IM.places = IM.places || {};
+    api('importPreview', { meetingId: IM.mid, source: IM.source, mapping: IM.mapping, defaultCenterId: IM.def, places: IM.places }).then(function (r) { IM.prev = r; IM.step = 3; drawImport(); window.scrollTo(0, 0); })
       .catch(function (e) { busy(btn, false); toast(e.message, true); });
   }
   function imCommit(btn) {
+    var open = IM.def ? [] : (IM.prev.places || []).filter(function (x) { return x.final === 'open'; });
+    if (open.length && !confirm(open.length + ' place' + (open.length === 1 ? ' is' : 's are') + ' not chosen yet, so ' + open.reduce(function (n, x) { return n + x.rows; }, 0) + ' rows will be skipped. Import anyway?')) return;
     busy(btn, true, 'Importing… this can take a minute');
-    api('importCommit', { meetingId: IM.mid, source: IM.source, mapping: IM.mapping, defaultCenterId: IM.def, choices: IM.choices, closeMeeting: $('imClose').checked })
+    api('importCommit', { meetingId: IM.mid, source: IM.source, mapping: IM.mapping, defaultCenterId: IM.def, choices: IM.choices, places: IM.places, closeMeeting: $('imClose').checked })
       .then(function (r) { IM.res = r; IM.step = 4; M.idxAt = 0; drawImport(); }).catch(function (e) { busy(btn, false); toast(e.message, true); });
   }
 
@@ -792,6 +848,99 @@
       api('decisionTypeSave', { name: $('dtName').value, scope: v === 'national' ? 'national' : 'center', centerId: v === 'national' ? '' : v }).then(function () { L.closeSheet(); toast('Added'); L.route(); }).catch(function (e) { busy(btn, false); toast(e.message, true); });
     };
   }
+
+  /* ================= Zoom links (2.8) ================= */
+  function zoomFields(z) {
+    return '<div style="display:flex;gap:10px;flex-wrap:wrap"><div style="flex:2;min-width:180px"><label class="l" for="zStart">Starts (Monrovia time)</label><input id="zStart" type="datetime-local" value="' + esc(String(z.start || '').slice(0, 16)) + '"></div>' +
+      '<div style="flex:1;min-width:110px"><label class="l" for="zDur">Length</label><select id="zDur">' + [60, 90, 120, 180, 240, 300, 360, 480, 600].map(function (n) { return '<option value="' + n + '"' + (Number(z.duration || 180) === n ? ' selected' : '') + '>' + (n < 120 ? n + ' min' : n / 60 + ' hours') + '</option>'; }).join('') + '</select></div></div>' +
+      '<label class="l" for="zTopic">Title in Zoom <span class="sub">(optional)</span></label><input id="zTopic" value="' + esc(z.topic || '') + '" placeholder="The meeting name">' +
+      (z.id ? '' : '<details class="more"><summary>I already have the Zoom meeting</summary><label class="l" for="zId">Zoom meeting ID</label><input id="zId" inputmode="numeric" placeholder="e.g. 812 3456 7890"><p class="help">Registration is switched on for it, so each venue can get its own link.</p></details>');
+  }
+  function readZoomFields() {
+    var id = $('zId') ? $('zId').value.trim() : '';
+    return id ? { zoomId: id } : { start: $('zStart').value, duration: Number($('zDur').value), topic: $('zTopic').value.trim() };
+  }
+  L.homeTop = function (b) {
+    return (b.zoomTodo || []).filter(function (t) { return t.done < t.venues; }).map(function (t) {
+      return '<a class="card ztodo" href="#/zoom/' + esc(t.meetingId) + '"><span class="ic">' + I.video + '</span><div style="flex:1;min-width:0"><b>Zoom links for ' + esc(t.name) + '</b><p class="sub">' + t.done + ' of ' + t.venues + ' venue' + (t.venues === 1 ? '' : 's') + ' done. Fill in the email for each venue.</p></div><span class="pill a">' + (t.venues - t.done) + ' to do</span></a>';
+    }).join('');
+  };
+  L.views.zoom = function (mid) {
+    loading('Getting the Zoom links…');
+    L.fresh('zoom:' + mid, function () { return api('zoomGet', mid); }, function (d) { drawZoom(mid, d, d.meeting); });
+  };
+  function zoomWhen(z) {
+    var d = new Date(z.start); if (isNaN(d.getTime())) return z.start || '';
+    return d.toLocaleString('en-GB', { timeZone: 'Africa/Monrovia', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' · ' + (z.duration >= 120 ? z.duration / 60 + ' hours' : z.duration + ' min');
+  }
+  function drawZoom(mid, d, m) {
+    setTitle('Zoom · ' + m.short);
+    var head;
+    if (!d.zoom) {
+      head = '<div class="card"><h2>' + esc(m.name) + '</h2>' + (d.canSetUp
+        ? (d.ready ? '<p class="sub" style="margin-top:4px">No Zoom meeting yet. Create one: each venue then gets its own join link.</p>' + zoomFields({ start: m.startDate ? m.startDate + 'T09:00' : '', duration: 180 }) +
+          '<button class="btn wide" style="margin-top:14px" data-act="zoomCreate" data-id="' + esc(mid) + '">' + I.video + 'Create the Zoom meeting</button>'
+          : '<p class="state warn" style="margin-top:8px">Zoom is not connected yet. The Super Admin opens the LivingSeed Meetings Sheet and chooses <b>LivingSeed → Set up Zoom</b> (see the guide).</p>')
+        : '<p class="sub" style="margin-top:4px">National has not set up Zoom for this meeting yet.</p>') + '</div>';
+    } else {
+      var z = d.zoom;
+      head = '<div class="card"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><h2>' + esc(z.topic) + '</h2><p class="sub">' + esc(zoomWhen(z)) + '</p>' +
+        '<p class="sub">Zoom meeting ID ' + esc(String(z.id).replace(/(\d{3})(\d{4})(\d+)/, '$1 $2 $3')) + (z.passcode ? ' · passcode ' + esc(z.passcode) : '') + '</p></div>' +
+        '<span class="pill ' + (d.done === d.venues.length && d.venues.length ? 'g' : 'a') + '">' + d.done + ' of ' + d.venues.length + ' venues</span></div>' +
+        (d.canSetUp ? '<details class="more"><summary>Change time or title</summary>' + zoomFields(z) + '<div class="acts"><button class="btn soft" data-act="zoomCreate" data-id="' + esc(mid) + '">Save in Zoom</button><button class="btn ghost" data-act="zoomUnlink" data-id="' + esc(mid) + '">Stop using this Zoom meeting</button></div></details>' : '') +
+        '<p class="help" style="margin-top:8px">Each venue gets its own link, which Zoom emails to the address given. A link works on one device at a time, so use it on the venue\'s screen. In Zoom the venue shows as “center + venue”.</p></div>';
+    }
+    var list = d.venues.map(function (v) {
+      var l = v.link;
+      var st = l ? '<span class="pill g">✓ Link sent</span>' : d.zoom ? '<span class="pill a">To do</span>' : '';
+      var body = '';
+      if (l) {
+        var msg = 'Zoom link for ' + m.short + ' (' + v.venue + '):\n' + l.joinUrl + (d.zoom ? '\n' + zoomWhen(d.zoom) : '');
+        body += '<p class="sub" style="margin-top:6px">Sent to <b>' + esc(l.email) + '</b>' + (l.by ? ' by ' + esc(l.by) : '') + '</p>' +
+          '<div class="zlink"><input readonly value="' + esc(l.joinUrl) + '"><button class="btn soft mini" data-act="zoomCopy" data-v="' + esc(l.joinUrl) + '">Copy</button>' +
+          '<a class="btn soft mini" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(msg) + '">WhatsApp</a></div>';
+      }
+      if (v.canFill) {
+        body += '<div class="zform" data-v="' + esc(v.venueId) + '"' + (l ? ' hidden' : '') + '>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap"><div style="flex:1;min-width:130px"><label class="l">First name <span class="sub">(center)</span></label><input class="zFirst" value="' + esc(v.first) + '" maxlength="64"></div>' +
+          '<div style="flex:1;min-width:130px"><label class="l">Last name <span class="sub">(venue)</span></label><input class="zLast" value="' + esc(v.last) + '" maxlength="64"></div></div>' +
+          '<label class="l">Email that receives the link</label><input class="zEmail" type="email" inputmode="email" value="' + esc(l ? l.email : '') + '" placeholder="name@gmail.com">' +
+          '<button class="btn" style="margin-top:10px" data-act="zoomLink" data-v="' + esc(v.venueId) + '">' + (l ? 'Save and send' : 'Create link') + '</button></div>' +
+          (l ? '<div class="acts" style="margin-top:8px"><button class="btn ghost mini" data-act="zoomAgain" data-v="' + esc(v.venueId) + '" data-e="' + esc(l.email) + '">Send again</button><button class="btn ghost mini" data-act="zoomEdit" data-v="' + esc(v.venueId) + '">Change email or name</button><button class="btn ghost mini danger-t" data-act="zoomCancelLink" data-v="' + esc(v.venueId) + '">Cancel link</button></div>' : '');
+      } else if (!l && d.zoom) body += '<p class="sub" style="margin-top:6px">The field leader fills this in.</p>';
+      return '<div class="card zven"><div class="pltop"><div style="min-width:0"><b>' + esc(v.venue) + '</b><div class="sub" style="font-size:12.5px">' + esc([v.center, v.field].filter(Boolean).join(' · ')) + '</div></div>' + st + '</div>' + body + '</div>';
+    }).join('');
+    view(head + (d.venues.length ? '<div class="group-h">Venues</div>' + list : (d.zoom ? '<div class="hint">No venues for you here.</div>' : '')));
+  }
+  function zoomAct(act, el) {
+    var mid = (location.hash.split('/')[2] || el.dataset.id);
+    if (act === 'zoomCreate') {
+      var p = readZoomFields();
+      if (!p.zoomId && !p.start) return toast('Give the start date and time.', true);
+      busy(el, true, 'Talking to Zoom…');
+      return api('zoomSave', el.dataset.id, p).then(function () { toast('Zoom meeting ready'); L.route(); }).catch(function (e) { busy(el, false); toast(e.message, true); });
+    }
+    if (act === 'zoomUnlink') {
+      if (!confirm('Stop using this Zoom meeting here? It stays in your Zoom account; the venue links are no longer shown.')) return;
+      return api('zoomUnlink', el.dataset.id).then(function () { toast('Done'); L.route(); }).catch(function (e) { toast(e.message, true); });
+    }
+    if (act === 'zoomEdit') { var f = document.querySelector('.zform[data-v="' + el.dataset.v + '"]'); f.hidden = !f.hidden; if (!f.hidden) f.querySelector('.zEmail').focus(); return; }
+    if (act === 'zoomCopy') { var done = function () { toast('Link copied'); }; if (navigator.clipboard) navigator.clipboard.writeText(el.dataset.v).then(done, done); return; }
+    if (act === 'zoomLink' || act === 'zoomAgain') {
+      var box = document.querySelector('.zform[data-v="' + el.dataset.v + '"]');
+      var p2 = { first: box.querySelector('.zFirst').value.trim(), last: box.querySelector('.zLast').value.trim(), email: act === 'zoomAgain' ? el.dataset.e : box.querySelector('.zEmail').value.trim() };
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p2.email)) return toast('Enter the email that should receive the link.', true);
+      busy(el, true, 'Sending through Zoom…');
+      return api('zoomLink', mid, el.dataset.v, p2).then(function (r) { toast(r.again ? 'Sent again to ' + r.email : 'Link sent to ' + r.email); S.boot.zoomTodo = null; L.route(); refreshTodo(); })
+        .catch(function (e) { busy(el, false); toast(e.message, true); });
+    }
+    if (act === 'zoomCancelLink') {
+      if (!confirm('Cancel this venue\'s Zoom link? It stops working.')) return;
+      busy(el, true, 'Cancelling…');
+      return api('zoomCancel', mid, el.dataset.v).then(function () { toast('Link cancelled'); L.route(); refreshTodo(); }).catch(function (e) { busy(el, false); toast(e.message, true); });
+    }
+  }
+  function refreshTodo() { S.quietCall = true; api('bootstrap').then(function (b) { S.boot.zoomTodo = b.zoomTodo; }).catch(function () {}); }
 
   /* ================= reports ================= */
   function g(o) { return o ? o.male + ' M · ' + o.female + ' F' + (o.other ? ' · ' + o.other + ' ?' : '') : ''; }
@@ -850,19 +999,23 @@
 
   L.views.reports = function (mid, cid) {
     loading('Counting…');
-    api('meetingsList').then(function (ms) {
-      M.meetings = ms;
+    var tab = M.repTab || 'meeting';
+    L.fresh('rep:' + [mid || '', cid || '', tab === 'years' ? 'years:' + (M.repSeries || '') : 'm'].join('|'), function () {
+      return Promise.all([api('reportsHome', mid || '', cid || '', tab === 'years' ? 'years' : 'meeting', M.repSeries || ''), loadBasics().catch(function () {})]).then(function (r) { return r[0]; });
+    }, function (d) {
+      var ms = M.meetings = d.meetings;
       if (!ms.length) return view('<div class="hint">No meetings yet.</div>' + demoCard(ms));
-      var chosen = mid ? ms.filter(function (m) { return m.id === mid; })[0] : (ms.filter(function (m) { return m.status === 'open'; })[0] || ms.filter(function (m) { return !m.demo; })[0] || ms[0]);
-      if (!chosen) chosen = ms[0];
-      var tab = M.repTab || 'meeting';
-      if (tab === 'years') return yearsView(ms, chosen, cid);
+      var chosen = ms.filter(function (m) { return m.id === d.chosenId; })[0] || ms[0];
+      if (tab === 'years' && d.trend) {
+        var seen = {}, series = [];
+        ms.forEach(function (m) { if (!seen[m.seriesId]) { seen[m.seriesId] = 1; series.push({ id: m.seriesId, name: m.seriesName || m.short, demo: m.demo }); } });
+        M.repData = { years: d.trend, series: series, sid: d.seriesId, cid: cid, chosen: chosen, ms: ms };
+        return drawYears();
+      }
       var myC = S.boot.me.national ? chosen.allCenters : S.boot.me.centers;
-      return Promise.all([api('meetingReport', chosen.id, cid || ''), loadBasics()]).then(function (r) {
-        M.repData = { rep: r[0], ms: ms, chosen: chosen, cid: cid, myC: myC };
-        drawReport();
-      });
-    }).catch(fail);
+      M.repData = { rep: d.report, ms: ms, chosen: chosen, cid: cid, myC: myC };
+      drawReport();
+    });
   };
   function scopeSelect(rep, myC, cid, chosen) {
     return '<select id="rC">' + (S.boot.me.national ? '<option value="">All centers</option>' : (myC.length > 1 || (rep.perArea && rep.perArea.length) ? '<option value="">' + (S.boot.me.areaLevel ? 'All of my ' + S.boot.me.areaLevel : 'My centers') + '</option>' : '')) +
@@ -924,15 +1077,6 @@
   }
 
   /* year to year: one series over the years */
-  function yearsView(ms, chosen, cid) {
-    var seen = {}, series = [];
-    ms.forEach(function (m) { if (!seen[m.seriesId]) { seen[m.seriesId] = 1; series.push({ id: m.seriesId, name: m.seriesName || m.short, demo: m.demo }); } });
-    var sid = M.repSeries && seen[M.repSeries] ? M.repSeries : chosen.seriesId;
-    return api('trendReport', sid, cid || '').then(function (t) {
-      M.repData = { years: t, series: series, sid: sid, cid: cid, chosen: chosen, ms: ms };
-      drawYears();
-    });
-  }
   function drawYears() {
     var d = M.repData, t = d.years, cid = d.cid, mt = t.meetings, demo = String(d.sid).indexOf('DEMO-') === 0;
     setTitle('Reports · ' + t.series + ' year to year');
@@ -1022,6 +1166,7 @@
         busy(el, true, 'Removing…');
         return api('demoRemove').then(function () { toast('Demo data removed'); M.repSeries = ''; location.hash = '#/reports'; L.route(); })
           .catch(function (x) { busy(el, false); toast(x.message, true); });
+      case 'zoomCreate': case 'zoomUnlink': case 'zoomEdit': case 'zoomCopy': case 'zoomLink': case 'zoomAgain': case 'zoomCancelLink': return zoomAct(act, el);
       case 'repMode':
         L.sset('ls_repview', repMode() === 'bars' ? 'table' : 'bars'); M.keepScroll = true;
         return M.repData && M.repData.years ? drawYears() : drawReport();
@@ -1055,6 +1200,12 @@
       case 'imChoice': IM.choices[el.dataset.row] = el.dataset.v; el.parentElement.querySelectorAll('.ch').forEach(function (b) { b.classList.toggle('on', b === el); }); return;
       case 'imAll': IM.prev.checks.forEach(function (x) { IM.choices[x.row] = el.dataset.v; }); return drawImport();
       case 'imCommit': return imCommit(el);
+      case 'plNewOk': {
+        var k = el.dataset.k, nm = (document.querySelector('.plName[data-k="' + k + '"]') || {}).value || '', fs = document.querySelector('.plField[data-k="' + k + '"]');
+        if (nm.trim().length < 2) return toast('Type the new center\'s name.', true);
+        IM.places = IM.places || {}; IM.places[k] = { kind: 'new', name: nm.trim(), fieldId: fs ? fs.value : '' };
+        return placesChanged();
+      }
       case 'imAgain': IM = { mid: '', step: 1 }; return drawImport();
       case 'dtNew': return dtNew();
       case 'dtToggle':

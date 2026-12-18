@@ -1,7 +1,7 @@
 /* LivingSeed Meetings — app (phase 1: single login, team, roles, centers) */
 (function () {
   'use strict';
-  var APP_VERSION = '2.7.0';
+  var APP_VERSION = '2.8.0';
   var CFG = window.LS_CONFIG || {};
   var API_URL = String(CFG.API_URL || '').trim();
   var SESSION_KEY = 'ls_session', LASTWAY_KEY = 'ls_lastWay';
@@ -13,6 +13,32 @@
   function store(kind) { try { return kind === 'session' ? window.sessionStorage : window.localStorage; } catch (e) { return null; } }
   function sget(k) { var v = null; ['local', 'session'].forEach(function (t) { var st = store(t); try { if (!v && st) v = st.getItem(k); } catch (e) {} }); return v; }
   function sset(k, v, kind) { var st = store(kind || 'local'); try { if (st) st.setItem(k, v); } catch (e) {} }
+  /* ---- saved copies of screens (2.8): shown at once, then replaced by fresh data ---- */
+  function ckind() { return S.session && S.session.notMine ? 'session' : 'local'; }
+  function cget(k) { try { var v = sget('ls_c_' + k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+  function cset(k, v) { try { sset('ls_c_' + k, JSON.stringify(v), ckind()); } catch (e) { cclear(); } }
+  function cclear() { ['local', 'session'].forEach(function (t) { var st = store(t); try { if (st) Object.keys(st).forEach(function (k) { if (k.indexOf('ls_c_') === 0 || k === 'ls_idx') st.removeItem(k); }); } catch (e) {} }); }
+  /** Draw a screen from its saved copy straight away (if any), then from the server. Only redraws when something changed. */
+  function fresh(key, fetchFn, draw, onFail) {
+    var rid = S.rid, c = cget(key), shown = false;
+    if (c) { try { draw(c, true); shown = true; updating(true); } catch (e) { shown = false; } }
+    return fetchFn().then(function (d) {
+      if (rid !== S.rid) return;
+      updating(false);
+      cset(key, d);
+      if (!shown || JSON.stringify(d) !== JSON.stringify(c)) { var y = window.scrollY; draw(d, false); if (shown) window.scrollTo(0, y); }
+    }).catch(function (e) {
+      if (rid !== S.rid) return;
+      updating(false);
+      if (shown) toast(e.code === 'NETWORK' ? 'No internet: showing what was saved on this phone.' : e.message, true);
+      else (onFail || failView)(e);
+    });
+  }
+  function updating(on) {
+    var el = $('upd');
+    if (!el) { el = document.createElement('div'); el.id = 'upd'; el.innerHTML = '<span class="spin dark"></span> Updating…'; document.body.appendChild(el); }
+    el.className = on ? 'show' : '';
+  }
   function sdel(k) { ['local', 'session'].forEach(function (t) { var st = store(t); try { if (st) st.removeItem(k); } catch (e) {} }); }
 
   /* ---------------- icons ---------------- */
@@ -39,7 +65,8 @@
     merge: P('<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.5 6h2a4 4 0 0 1 4 4v0M8.5 18h2a4 4 0 0 0 4-4"/>'),
     download: P('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>'),
     check: P('<path d="M5 12.5 10 17 19 7"/>'),
-    user: P('<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>')
+    user: P('<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>'),
+    video: P('<rect x="2.5" y="6" width="13" height="12" rx="2"/><path d="m15.5 10.5 6-3.5v10l-6-3.5"/>')
   };
 
   /* ---------------- helpers ---------------- */
@@ -123,14 +150,21 @@
     if (q.get('msg')) S.si = { step: 'choose', msg: q.get('msg').slice(0, 200) };
     if (q.has('next') || q.has('msg')) history.replaceState(null, '', location.pathname + location.hash);
     S.session = loadSession();
-    if (S.session && S.session.token) loadBoot(); else showSignIn();
+    var saved = S.session && S.session.token && !S.next ? cget('boot') : null;
+    if (saved && (!saved.perms || !saved.perms.length)) saved = null;   // "Outreach only" people go straight on to the Outreach Tracker
+    if (saved) { S.boot = saved; S.bootSaved = true; route(); loadBoot(true); }   // open at once with the saved copy
+    else if (S.session && S.session.token) loadBoot(); else showSignIn();
     window.addEventListener('hashchange', route);
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
   }
 
-  function loadBoot() {
+  function loadBoot(bg) {
+    if (bg) S.quietCall = true;
     return api('bootstrap').then(function (b) {
-      S.boot = b;
+      var keep = JSON.parse(JSON.stringify(b)); delete keep.token; cset('boot', keep);
+      var changed = !bg || JSON.stringify(keep) !== JSON.stringify(S.boot);
+      S.boot = b; S.bootSaved = false;
+      if (bg && !changed) return;
       var next = S.next; S.next = '';
       // Back to the Outreach Tracker after signing in, or straight there for "Outreach only" people.
       // "Outreach only" people: LivingSeed opens straight on the Outreach Tracker (their Account page stays reachable).
@@ -142,15 +176,17 @@
         return;
       }
       S.justSignedIn = false;
+      if (bg && $('sheet') && $('sheet').classList.contains('show')) return;   // do not pull the page from under an open form
       route();
     }).catch(function (e) {
       if (e.code === 'AUTH') return;
+      if (bg) { if (e.code === 'NETWORK') toast('No internet: showing what was saved on this phone.', true); return; }
       $('app').innerHTML = '<div class="signin"><img class="logo" src="img/logo.webp" alt=""><h1>LivingSeed</h1><div class="panel"><p class="err">' + esc(e.message) + '</p><button class="btn wide" style="margin-top:14px" data-act="retry">Try again</button><button class="linkbtn" data-act="signOut">Sign out</button></div></div>';
     });
   }
 
   function signOut(msg) {
-    sdel(SESSION_KEY); S.session = null; S.boot = null; S.cache = {};
+    sdel(SESSION_KEY); cclear(); S.session = null; S.boot = null; S.cache = {};
     S.si = { step: 'choose', msg: msg || '' };
     if (location.hash) history.replaceState(null, '', location.pathname);
     showSignIn();
@@ -229,6 +265,7 @@
     var notMine = $('notMine') && $('notMine').checked;
     busy(btn, true, 'Signing in…');
     return promise.then(function (r) {
+      cclear();
       S.session = { token: r.token, method: r.method, notMine: !!notMine };
       saveSession(); sset(LASTWAY_KEY, way); S.justSignedIn = true;
       S.si = { step: 'choose' };
@@ -305,7 +342,7 @@
       '<a class="chip-me" href="#/account">' + esc(me.name) + '</a></div></header>' +
       '<div class="wrap" id="view"><div class="hint"><span class="spin dark"></span> Loading…</div></div></div></div>' +
       '<nav class="bottom">' + bottom.map(function (x) { return '<a href="#/' + x.r + '" class="' + (x.r === r ? 'on' : '') + '">' + x.i + x.l + '</a>'; }).join('') + '</nav>';
-    S.route = r;
+    S.route = r; S.rid = (S.rid || 0) + 1;
     $('toast').className = '';
     var base = { home: viewHome, team: viewTeam, centers: viewCenters, roles: viewRoles, activity: viewActivity, account: viewAccount };
     var parts = (location.hash.replace(/^#\/?/, '') || 'home').split('/');
@@ -332,6 +369,7 @@
     setView('<div class="card hello"><div class="av">' + esc(initials(me.name)) + '</div><div style="min-width:0"><h2>Hello, ' + esc(me.name.split(' ')[0]) + '</h2>' +
       '<p class="sub">' + esc(me.roleName) + ' · ' + esc(myPlace()) + '</p></div></div>' +
       '<div id="installBox">' + installHTML(false) + '</div>' +
+      (window.LS.homeTop ? window.LS.homeTop(b) : '') +
       '<div class="grid">' + tiles.join('') + '</div>');
   }
 
@@ -845,7 +883,7 @@
   window.LS = {
     S: S, api: api, esc: esc, initials: initials, toast: toast, busy: busy, setView: setView, failView: failView,
     openSheet: openSheet, closeSheet: closeSheet, I: I, has: has, loadAll: loadAll, centerName: centerName,
-    route: route, sget: sget, geo: geo, areaPath: areaPath, areaWithin: areaWithin, sset: sset, phoneForWa: phoneForWa, appUrl: appUrl, progress: progress,
+    route: route, sget: sget, fresh: fresh, cget: cget, cset: cset, geo: geo, areaPath: areaPath, areaWithin: areaWithin, sset: sset, phoneForWa: phoneForWa, appUrl: appUrl, progress: progress,
     views: {}, hiddenRoutes: [], homeTiles: null, navExtra: null, titles: TITLES, actions: ACTIONS,
     onInstallable: function () { redrawInstall(); }
   };
