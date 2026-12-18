@@ -1,0 +1,851 @@
+/* LivingSeed Meetings — screens for phases 3–5: meetings, check-in, people, duplicates, import, decision types, reports */
+(function () {
+  'use strict';
+  var L = window.LS, S = L.S, api = L.api, esc = L.esc, I = L.I, has = L.has, toast = L.toast, busy = L.busy;
+  var $ = function (id) { return document.getElementById(id); };
+  var M = { idx: null, idxAt: 0, series: null, centers: null, meetings: null };
+  var XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+  var STATUS = { draft: ['Draft', 'a'], open: ['Open', 'g'], closed: ['Closed', ''] };
+
+  /* ================= navigation hooks ================= */
+  L.navExtra = function (b) {
+    var out = [];
+    if (b.can.meetings) out.push({ r: 'meetings', l: 'Meetings', i: I.meetings });
+    if (b.can.people) out.push({ r: 'people', l: 'People', i: I.user });
+    if (b.can.reports) out.push({ r: 'reports', l: 'Reports', i: I.chart });
+    return out;
+  };
+  L.hiddenRoutes = ['meeting', 'checkin', 'person', 'import', 'duplicates', 'dectypes'];
+  ['meetings', 'meeting', 'checkin', 'people', 'person', 'reports', 'import', 'duplicates', 'dectypes'].forEach(function (k) {
+    L.titles[k] = { meetings: 'Meetings', meeting: 'Meeting', checkin: 'Check-in', people: 'People', person: 'Person', reports: 'Reports',
+      import: 'Import an old meeting', duplicates: 'Possible duplicates', dectypes: 'Decision types' }[k];
+  });
+  L.homeTiles = function (b, tile) {
+    var t = [];
+    if (b.can.meetings) t.push(tile('#/meetings', I.meetings, 'Meetings', has('meetings.edit') ? 'Create, open, close · check-in' : 'Open meetings · check-in'));
+    if (b.can.people) t.push(tile('#/people', I.user, 'People', 'Everyone who ever attended'));
+    if (b.can.reports) t.push(tile('#/reports', I.chart, 'Reports', 'By center, gender, decision'));
+    if (b.can.import) t.push(tile('#/import', I.upload, 'Import', 'Old MLR, SAYCO and other lists'));
+    if (has('reg.merge')) t.push(tile('#/duplicates', I.merge, 'Duplicates', 'Merge the same person'));
+    if (b.can.decisionTypes) t.push(tile('#/dectypes', I.check, 'Decision types', b.me.national ? 'National list and center types' : 'Your center\'s types'));
+    return t;
+  };
+  var A = L.actions;
+  [['SERIES_ADD', 'Added a series'], ['SERIES_EDIT', 'Changed a series'], ['MEETING_ADD', 'Created a meeting'], ['MEETING_EDIT', 'Changed a meeting'],
+    ['MEETING_OPEN', 'Opened a meeting'], ['MEETING_CLOSED', 'Closed a meeting'], ['MEETING_DRAFT', 'Set a meeting back to draft'], ['PERSON_ADD', 'Added a new person'],
+    ['PERSON_EDIT', 'Changed a person'], ['REG_ADD', 'Registered'], ['REG_EDIT', 'Changed a registration'], ['REG_UNDO', 'Undid a registration'],
+    ['DECTYPE_ADD', 'Added a decision type'], ['DECTYPE_EDIT', 'Changed a decision type'], ['DUP_FLAG', 'Flagged a duplicate'], ['DUP_DIFFERENT', 'Marked as different people'],
+    ['MERGE', 'Merged two people'], ['UNMERGE', 'Undid a merge'], ['IMPORT', 'Imported a meeting'], ['EXPORT', 'Downloaded Excel']].forEach(function (x) { A[x[0]] = x[1]; });
+
+  /* ================= shared helpers ================= */
+  function setTitle(t) { var h = $('topTitle'); if (h) h.textContent = t; }
+  function view(h) { L.setView(h); }
+  function loading(msg) { view('<div class="hint"><span class="spin dark"></span> ' + esc(msg || 'Loading…') + '</div>'); }
+  function fail(e) { L.failView(e); }
+  function normPhone(s) {
+    var raw = String(s || '').replace(/[\s\-().]/g, ''); if (!raw) return '';
+    var intl = raw.charAt(0) === '+' || /^00/.test(raw), d = raw.replace(/\D/g, '');
+    if (/^00/.test(raw)) d = d.slice(2);
+    if (d.indexOf('231') === 0 && (intl || d.length >= 11)) { var r = d.slice(3).replace(/^0/, ''); return r.length === 9 ? '0' + r : ''; }
+    if (intl) return d.length >= 8 && d.length <= 15 ? '+' + d : '';
+    if (d.length === 9) d = '0' + d;
+    return /^0\d{9}$/.test(d) ? d : '';
+  }
+  function norm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function fullName(p) { return [p.first_name, p.middle_name, p.last_name].filter(Boolean).join(' '); }
+  function wa(p) { return 'https://wa.me/' + L.phoneForWa(p); }
+  function contactLinks(p) {
+    return [p.phone1, p.phone2].filter(Boolean).map(function (ph) {
+      return '<a class="pill g" href="tel:' + esc(ph) + '">📞 ' + esc(ph) + '</a> <a class="pill" target="_blank" rel="noopener" href="' + esc(wa(ph)) + '">WhatsApp</a>';
+    }).join(' ');
+  }
+  function loadXlsx() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    return new Promise(function (ok, no) {
+      var s = document.createElement('script'); s.src = XLSX_URL; s.onload = function () { ok(window.XLSX); };
+      s.onerror = function () { no(new Error('The Excel tool could not load. Check your internet.')); }; document.head.appendChild(s);
+    });
+  }
+  function downloadXlsx(name, head, rows) {
+    return loadXlsx().then(function (X) {
+      var ws = X.utils.aoa_to_sheet([head].concat(rows));
+      ws['!cols'] = head.map(function (h) { return { wch: Math.min(40, Math.max(10, String(h).length + 2)) }; });
+      var wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Data');
+      X.writeFile(wb, String(name).replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, ' ') + '.xlsx');
+    });
+  }
+  function loadBasics() {
+    var calls = [];
+    if (!M.series) calls.push(api('seriesList').then(function (r) { M.series = r; }));
+    if (!S.cache.centers) calls.push(L.loadAll(['centers']));
+    return Promise.all(calls);
+  }
+  function centerName(id) { return L.centerName(id); }
+  function loadIndex(force) {
+    if (M.idx && !force && Date.now() - M.idxAt < 60000) return Promise.resolve(M.idx);
+    return api('peopleIndex').then(function (r) {
+      var cols = r.cols;
+      r.people = r.rows.map(function (row) { var o = {}; cols.forEach(function (c, i) { o[c] = row[i]; }); o.meetingIds = o.meetings ? o.meetings.split(',') : []; o.hay = ''; return o; });
+      r.people.forEach(prepPerson);
+      M.idx = r; M.idxAt = Date.now();
+      try { L.sset('ls_idx', JSON.stringify({ at: Date.now(), cols: r.cols, rows: r.rows, meetings: r.meetings, titles: r.titles, fields: r.fields })); } catch (e) {}
+      return r;
+    });
+  }
+  function prepPerson(o) {
+    o.name = fullName(o);
+    o.hay = norm([o.first_name, o.middle_name, o.last_name, o.email, o.ph_code].join(' ')) + ' ' + [o.phone1, o.phone2].map(normPhone).join(' ') + ' ' + [o.phone1, o.phone2].join(' ').replace(/\D/g, ' ');
+  }
+  function searchPeople(list, q) {
+    q = norm(q); if (q.length < 2) return [];
+    var words = q.split(' '), digits = q.replace(/\D/g, '');
+    var ph = digits.length >= 4 ? (normPhone(digits) || digits.replace(/^231/, '0')) : '';
+    return list.filter(function (p) { return words.every(function (w) { return p.hay.indexOf(w) >= 0; }) || (ph && p.hay.indexOf(ph) >= 0); })
+      .sort(function (a, b) { return (norm(b.first_name).indexOf(words[0]) === 0) - (norm(a.first_name).indexOf(words[0]) === 0) || a.name.localeCompare(b.name); }).slice(0, 60);
+  }
+  /** Same idea as the server: strong = PH Code / phone / email; name = same first + last name. */
+  function localMatches(f, list, skipId) {
+    var phones = [f.phone1, f.phone2].map(normPhone).filter(Boolean), em = String(f.email || '').trim().toLowerCase(), ph = String(f.ph_code || '').trim().toUpperCase();
+    var nk = norm(f.first_name) + '|' + norm(f.last_name), tk = norm(f.first_name + ' ' + f.last_name).split(' ').sort().join('|');
+    var strong = [], name = [];
+    list.forEach(function (p) {
+      if (p.id === skipId) return;
+      var why = [];
+      if (ph && String(p.ph_code || '').toUpperCase() === ph) why.push('PH Code');
+      if (phones.length && [p.phone1, p.phone2].map(normPhone).some(function (x) { return x && phones.indexOf(x) >= 0; })) why.push('phone');
+      if (em && String(p.email || '').toLowerCase() === em) why.push('email');
+      if (why.length) return strong.push({ p: p, why: why });
+      if (norm(f.first_name) && norm(f.last_name) && (norm(p.first_name) + '|' + norm(p.last_name) === nk || norm(p.first_name + ' ' + p.last_name).split(' ').sort().join('|') === tk)) name.push({ p: p, why: ['name'] });
+    });
+    return { strong: strong.slice(0, 5), name: name.slice(0, 5) };
+  }
+  function chips(meetingIds) {
+    if (!M.idx) return '';
+    return meetingIds.slice(-4).map(function (id) { return '<span class="pill">' + esc(M.idx.meetings[id] || '') + ' ✓</span>'; }).join(' ');
+  }
+
+  /* --------- form pieces --------- */
+  function fieldHTML(f, v, pfx) {
+    var id = pfx + f.k, val = v == null ? '' : v;
+    var lab = '<label class="l" for="' + id + '">' + esc(f.l) + (f.req ? ' <span style="color:var(--red)">*</span>' : '') + '</label>';
+    if (f.t === 'choice' && f.o) {
+      return '<div class="fld" data-k="' + f.k + '">' + lab + '<div class="chips" data-one="1">' + f.o.map(function (o) {
+        return '<button type="button" class="ch' + (o === val ? ' on' : '') + '" data-act="chip" data-v="' + esc(o) + '">' + esc(o) + '</button>'; }).join('') + '</div></div>';
+    }
+    var type = f.t === 'date' ? 'date' : f.t === 'email' ? 'email' : f.t === 'phone' ? 'tel' : 'text';
+    return '<div class="fld" data-k="' + f.k + '">' + lab + '<input id="' + id + '" type="' + type + '" value="' + esc(val) + '"' + (f.t === 'phone' ? ' inputmode="tel" placeholder="0777 123 456"' : '') + (f.t === 'text' && /name/.test(f.k) ? ' autocapitalize="words"' : '') + '></div>';
+  }
+  function questionHTML(q, v) {
+    var lab = '<label class="l">' + esc(q.label) + (q.required ? ' <span style="color:var(--red)">*</span>' : '') + '</label>';
+    if (q.type === 'choice' || q.type === 'multi') {
+      var sel = [].concat(v || []);
+      return '<div class="fld" data-q="' + q.id + '">' + lab + '<div class="chips"' + (q.type === 'choice' ? ' data-one="1"' : '') + '>' + q.options.map(function (o) {
+        return '<button type="button" class="ch' + (sel.indexOf(o) >= 0 ? ' on' : '') + '" data-act="chip" data-v="' + esc(o) + '">' + esc(o) + '</button>'; }).join('') + '</div></div>';
+    }
+    return '<div class="fld" data-q="' + q.id + '">' + lab + '<input type="' + (q.type === 'date' ? 'date' : q.type === 'number' ? 'number' : 'text') + '" value="' + esc(v || '') + '"></div>';
+  }
+  function readFields(root) {
+    var out = {};
+    root.querySelectorAll('.fld[data-k]').forEach(function (el) {
+      var k = el.dataset.k, c = el.querySelector('.chips');
+      out[k] = c ? ((c.querySelector('.ch.on') || {}).dataset || {}).v || '' : el.querySelector('input').value.trim();
+    });
+    return out;
+  }
+  function readAnswers(root) {
+    var out = {};
+    root.querySelectorAll('.fld[data-q]').forEach(function (el) {
+      var c = el.querySelector('.chips');
+      if (c) { var on = Array.prototype.map.call(c.querySelectorAll('.ch.on'), function (b) { return b.dataset.v; }); out[el.dataset.q] = c.dataset.one ? (on[0] || '') : on; }
+      else out[el.dataset.q] = el.querySelector('input').value.trim();
+    });
+    return out;
+  }
+  function markMissing(root, fields, questions) {
+    var miss = [];
+    var f = readFields(root), a = readAnswers(root);
+    (fields || []).forEach(function (x) { if (x.req && !f[x.k]) miss.push(x.l); });
+    (questions || []).forEach(function (q) { var v = a[q.id]; if (q.required && (!v || (Array.isArray(v) && !v.length))) miss.push(q.label); });
+    return miss;
+  }
+
+  /* ================= meetings list ================= */
+  L.views.meetings = function () {
+    loading('Loading meetings…');
+    Promise.all([api('meetingsList'), loadBasics()]).then(function (r) {
+      var ms = M.meetings = r[0];
+      view('<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1"><h2>Meetings</h2><p class="sub">' + ms.length + ' meeting' + (ms.length === 1 ? '' : 's') + '</p></div>' +
+        (has('reg.import') ? '<a class="btn ghost" href="#/import">' + I.upload + 'Import</a>' : '') +
+        (has('meetings.edit') ? '<button class="btn" data-act="newMeeting">' + I.plus + 'New meeting</button>' : '') + '</div>' +
+        '<div class="list">' + (ms.length ? ms.map(function (m) {
+          var st = STATUS[m.status] || ['', ''];
+          return '<a class="item" style="text-decoration:none;color:inherit" href="#/meeting/' + esc(m.id) + '"><div class="av">' + I.meetings.replace('<svg', '<svg width="22" height="22"') + '</div><div class="t"><div class="n">' + esc(m.short) + '</div>' +
+            '<div class="m">' + esc([m.startDate, m.centers.map(centerName).join(', ')].filter(Boolean).join(' · ')) + '</div></div>' +
+            '<div style="text-align:right"><span class="pill ' + st[1] + '">' + st[0] + '</span><div class="sub" style="font-size:12px;margin-top:4px">' + m.registered + ' registered</div></div></a>';
+        }).join('') : '<div class="hint">' + (has('meetings.edit') ? 'No meetings yet. Create MLR 2026, or import an old meeting.' : 'No open meetings at your center.') + '</div>') + '</div>');
+    }).catch(fail);
+  };
+
+  /* ================= one meeting ================= */
+  L.views.meeting = function (id) {
+    loading();
+    Promise.all([api('meetingGet', id), loadBasics(), has('rep.all') || has('rep.center') ? api('meetingReport', id).catch(function () { return null; }) : null]).then(function (r) {
+      var m = r[0], rep = r[2];
+      setTitle(m.short);
+      var st = STATUS[m.status] || ['', ''];
+      var canCheck = m.status === 'open' && (has('reg.register') || has('reg.correct') || has('dec.record')) && m.myCenters.length;
+      var acts = [];
+      if (canCheck) acts.push('<a class="btn wide" href="#/checkin/' + esc(m.id) + '">' + I.check + 'Check-in</a>');
+      if (rep) acts.push('<a class="btn soft" href="#/reports/' + esc(m.id) + '">' + I.chart + 'Report</a>');
+      if (has('rep.export')) acts.push('<button class="btn soft" data-act="exportMeeting" data-id="' + esc(m.id) + '">' + I.download + 'Excel</button>');
+      if (has('meetings.edit')) acts.push('<button class="btn ghost" data-act="editMeeting" data-id="' + esc(m.id) + '">Edit</button>');
+      if (has('reg.import')) acts.push('<a class="btn ghost" href="#/import/' + esc(m.id) + '">' + I.upload + 'Import list</a>');
+      if (has('meetings.open')) {
+        if (m.status === 'draft') acts.push('<button class="btn" data-act="setStatus" data-v="open" data-id="' + esc(m.id) + '">Open meeting</button>');
+        if (m.status === 'open') acts.push('<button class="btn danger" data-act="setStatus" data-v="closed" data-id="' + esc(m.id) + '">Close meeting</button>');
+        if (m.status === 'closed') acts.push('<button class="btn ghost" data-act="setStatus" data-v="open" data-id="' + esc(m.id) + '">Reopen</button>');
+      }
+      view('<div class="card"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><h2>' + esc(m.name) + '</h2><p class="sub">' +
+        esc([m.startDate && (m.startDate + (m.endDate && m.endDate !== m.startDate ? ' to ' + m.endDate : '')), m.decisionsOn ? 'Decisions recorded' : ''].filter(Boolean).join(' · ')) + '</p></div><span class="pill ' + st[1] + '">' + st[0] + '</span></div>' +
+        '<p class="l">Centers</p><div class="chips">' + (m.centers.length ? m.centers.map(function (c) { return '<span class="pill' + (m.myCenters.indexOf(c) >= 0 ? ' g' : '') + '">' + esc(centerName(c)) + '</span>'; }).join(' ') : '<span class="sub">None chosen yet</span>') + '</div>' +
+        (m.questions.length ? '<p class="l">Extra questions</p><p class="sub">' + m.questions.map(function (q) { return esc(q.label); }).join(' · ') + '</p>' : '') + '</div>' +
+        (rep ? cardsHTML(rep) : '') +
+        '<div class="acts">' + acts.join('') + '</div>' +
+        (m.status === 'draft' && has('meetings.open') ? '<p class="help" style="margin-top:10px">Registrars see the meeting once it is open.</p>' : ''));
+    }).catch(fail);
+  };
+
+  function meetingEditor(m) {
+    var ms = (M.meetings || []).filter(function (x) { return !m || x.id !== m.id; });
+    var st = { centers: m ? m.centers.slice() : [], questions: m ? m.questions.map(function (q) { return { id: q.id, label: q.label, type: q.type, options: q.options.join('\n'), required: q.required }; }) : [] };
+    var allC = (S.cache.centers || []).filter(function (c) { return c.status === 'active' || st.centers.indexOf(c.id) >= 0; });
+    var qRow = function (q, i) {
+      return '<div class="card qrow" data-i="' + i + '" style="margin-top:10px;padding:12px"><div style="display:flex;gap:8px"><input class="qlabel" placeholder="Question, e.g. Which workshop?" value="' + esc(q.label) + '">' +
+        '<button type="button" class="btn danger" data-act="qDel" data-i="' + i + '" aria-label="Remove">' + I.x + '</button></div>' +
+        '<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><select class="qtype">' + [['text', 'Short answer'], ['choice', 'One choice'], ['multi', 'Several choices'], ['date', 'Date'], ['number', 'Number']].map(function (t) {
+          return '<option value="' + t[0] + '"' + (q.type === t[0] ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') + '</select>' +
+        '<label class="check" style="flex:none"><input type="checkbox" class="qreq"' + (q.required ? ' checked' : '') + '> Required</label></div>' +
+        '<textarea class="qopts" rows="3" placeholder="One choice per line" style="margin-top:8px' + (q.type === 'choice' || q.type === 'multi' ? '' : ';display:none') + '">' + esc(q.options || '') + '</textarea></div>';
+    };
+    var readQs = function () {
+      return Array.prototype.map.call($('qList').querySelectorAll('.qrow'), function (el) {
+        var i = Number(el.dataset.i);
+        return { id: st.questions[i] && st.questions[i].id, label: el.querySelector('.qlabel').value, type: el.querySelector('.qtype').value, options: el.querySelector('.qopts').value, required: el.querySelector('.qreq').checked };
+      });
+    };
+    var drawQs = function () { $('qList').innerHTML = st.questions.map(qRow).join('') || '<p class="sub" style="margin-top:8px">No extra questions. Name, phones, church and so on are always asked.</p>'; };
+    var body = '<label class="l">Series</label><div style="display:flex;gap:8px"><select id="mSeries">' + M.series.map(function (s) { return '<option value="' + esc(s.id) + '"' + (m && m.seriesId === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select>' +
+      '<button type="button" class="btn ghost" data-act="newSeries">' + I.plus + 'Series</button></div>' +
+      '<div style="display:flex;gap:10px"><div style="flex:1"><label class="l" for="mYear">Year</label><input id="mYear" inputmode="numeric" maxlength="4" value="' + esc(m ? m.year : String(new Date().getFullYear())) + '"></div>' +
+      '<div style="flex:2"><label class="l" for="mName">Name <span class="sub">(optional)</span></label><input id="mName" value="' + esc(m ? m.name : '') + '" placeholder="e.g. MLR 2026"></div></div>' +
+      '<div style="display:flex;gap:10px"><div style="flex:1"><label class="l" for="mStart">Starts</label><input id="mStart" type="date" value="' + esc(m ? m.startDate : '') + '"></div>' +
+      '<div style="flex:1"><label class="l" for="mEnd">Ends</label><input id="mEnd" type="date" value="' + esc(m ? m.endDate : '') + '"></div></div>' +
+      '<label class="l">Centers</label><div class="chips" id="mCenters">' + (allC.length ? allC.map(function (c) { return '<button type="button" class="ch' + (st.centers.indexOf(c.id) >= 0 ? ' on' : '') + '" data-act="chip" data-v="' + esc(c.id) + '">' + esc(c.name) + '</button>'; }).join('') : '<span class="sub">Add centers first (Centers screen).</span>') + '</div>' +
+      '<label class="check" style="margin-top:12px"><input type="checkbox" id="mDec"' + (m && m.decisionsOn ? ' checked' : '') + '><span>Record decisions at this meeting<small>Center Leaders and Assistants record them. Registrars never see them.</small></span></label>' +
+      (!m && ms.length ? '<label class="l" for="mCopy">Copy extra questions from</label><select id="mCopy"><option value="">— None —</option>' + ms.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.short) + '</option>'; }).join('') + '</select>' : '') +
+      '<p class="l" style="margin-top:18px">Extra questions for this meeting</p><div id="qList"></div><button type="button" class="btn soft" style="margin-top:10px" data-act="qAdd">' + I.plus + 'Add question</button>';
+    L.openSheet(m ? 'Edit ' + m.short : 'New meeting', body, '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="mSave">' + (m ? 'Save' : 'Create meeting') + '</button>');
+    drawQs();
+    S.sheetHandler = function (act, el) {
+      if (act === 'qAdd') { st.questions = readQs(); st.questions.push({ label: '', type: 'text', options: '', required: false }); drawQs(); return true; }
+      if (act === 'qDel') { st.questions = readQs(); st.questions.splice(Number(el.dataset.i), 1); drawQs(); return true; }
+      if (act === 'newSeries') {
+        var n = prompt('Name of the new series (e.g. SAYCO, Revival Crusade):'); if (!n) return true;
+        api('seriesSave', { name: n, short: n }).then(function (r) { M.series = null; return loadBasics().then(function () { var sel = $('mSeries'); sel.innerHTML = M.series.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === r.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join(''); toast('Series added'); }); }).catch(function (e) { toast(e.message, true); });
+        return true;
+      }
+    };
+    $('qList').addEventListener('change', function (e) { if (e.target.classList.contains('qtype')) { var o = e.target.closest('.qrow').querySelector('.qopts'); o.style.display = /choice|multi/.test(e.target.value) ? '' : 'none'; } });
+    if ($('mCopy')) $('mCopy').addEventListener('change', function () { $('qList').style.opacity = this.value ? .4 : 1; });
+    $('mSave').onclick = function () {
+      var btn = this;
+      var centers = Array.prototype.map.call($('mCenters').querySelectorAll('.ch.on'), function (b) { return b.dataset.v; });
+      var copy = $('mCopy') && $('mCopy').value;
+      var p = { id: m ? m.id : '', seriesId: $('mSeries').value, year: $('mYear').value, name: $('mName').value, startDate: $('mStart').value, endDate: $('mEnd').value,
+        centers: centers, decisionsOn: $('mDec').checked };
+      if (copy) p.copyFromId = copy; else p.questions = readQs();
+      busy(btn, true);
+      api('meetingSave', p).then(function (r) { L.closeSheet(); toast(m ? 'Saved' : 'Meeting created'); M.meetings = null; location.hash = '#/meeting/' + r.id; L.route(); })
+        .catch(function (e) { busy(btn, false); toast(e.message, true); });
+    };
+  }
+
+  /* ================= check-in ================= */
+  var CI = null;
+  function qKey(mid) { return 'ls_q_' + mid; }
+  function loadQueue(mid) { try { return JSON.parse(L.sget(qKey(mid)) || '[]'); } catch (e) { return []; } }
+  function saveQueue() { if (CI) L.sset(qKey(CI.mid), JSON.stringify(CI.queue), S.session && S.session.notMine ? 'session' : 'local'); paintSync(); }
+
+  L.views.checkin = function (mid) {
+    loading('Getting the meeting and the people list…');
+    Promise.all([api('checkinData', mid), loadIndex(true), loadBasics()]).then(function (r) {
+      var d = r[0];
+      CI = { mid: mid, d: d, regs: {}, decs: {}, queue: loadQueue(mid), center: L.sget('ls_center_' + mid) || d.myCenters[0] };
+      if (d.myCenters.indexOf(CI.center) < 0) CI.center = d.myCenters[0];
+      d.regs.forEach(function (x) { CI.regs[x.personId] = x; });
+      d.decisions.forEach(function (x) { (CI.decs[x.regId] = CI.decs[x.regId] || []).push(x.typeId); });
+      CI.queue.forEach(applyQueuedLocally);
+      setTitle(d.meeting.short + ' · Check-in');
+      drawCheckin();
+      pump();
+    }).catch(fail);
+  };
+  function drawCheckin() {
+    var d = CI.d, mine = Object.keys(CI.regs).filter(function (k) { var r = CI.regs[k]; return d.myCenters.indexOf(r.centerId) >= 0; }).length;
+    view((d.meeting.status !== 'open' ? '<div class="state bad">This meeting is ' + (d.meeting.status === 'closed' ? 'closed' : 'not open yet') + '. You can look, but not register.</div>' : '') +
+      (d.myCenters.length > 1 ? '<div class="chips" style="margin-bottom:10px">' + d.myCenters.map(function (c) { return '<button class="ch' + (c === CI.center ? ' on' : '') + '" data-act="ciCenter" data-v="' + esc(c) + '">' + esc(centerName(c)) + '</button>'; }).join('') + '</div>'
+        : '<p class="sub" style="margin-bottom:8px">Registering at <b>' + esc(centerName(CI.center)) + '</b></p>') +
+      '<div class="ci-stats"><div><b id="ciCount">' + mine + '</b><span>Registered here</span></div><div><b id="ciAll">' + Object.keys(CI.regs).length + '</b><span>All centers</span></div>' +
+      '<div><b>' + M.idx.people.length + '</b><span>On the list</span></div></div>' +
+      '<div id="ciSync" class="state warn hidden" style="margin-top:10px"></div>' +
+      '<div class="searchbox"><span class="sic">' + I.search + '</span><input id="ciQ" type="search" placeholder="Search name or phone…" autocomplete="off" enterkeyhint="search"></div>' +
+      '<div id="ciList" class="list"></div>' +
+      (d.canAdd ? '<button class="btn wide soft" style="margin-top:14px" data-act="ciNew">' + I.plus + 'New person (never came before)</button>' : ''));
+    var t; $('ciQ').addEventListener('input', function () { clearTimeout(t); t = setTimeout(drawResults, 90); });
+    drawResults(); paintSync();
+  }
+  function drawResults() {
+    var q = $('ciQ') ? $('ciQ').value : '';
+    var el = $('ciList'); if (!el) return;
+    if (norm(q).length < 2) {
+      var recent = Object.keys(CI.regs).map(function (k) { return CI.regs[k]; }).filter(function (r) { return r.byId === S.boot.me.id; }).slice(-6).reverse();
+      el.innerHTML = '<div class="hint">Type at least 2 letters of a name, or part of a phone number.</div>' +
+        (recent.length ? '<div class="group-h">You just registered</div>' + recent.map(function (r) { var p = personById(r.personId) || { name: '…' }; return personItem(p); }).join('') : '');
+      return;
+    }
+    var hits = searchPeople(M.idx.people, q);
+    el.innerHTML = hits.length ? hits.map(personItem).join('') : '<div class="hint">No one found for “' + esc(q) + '”.' + (CI.d.canAdd ? '<br><br><button class="btn soft" data-act="ciNew">Register as a new person</button>' : '') + '</div>';
+  }
+  function personById(id) { return M.idx.people.filter(function (p) { return p.id === id; })[0]; }
+  function personItem(p) {
+    var r = CI.regs[p.id];
+    var st = r ? '<span class="pill ' + (r.pending ? 'a' : 'g') + '">' + (r.pending ? 'Saving…' : '✓ ' + esc(centerName(r.centerId))) + '</span>' : '<span class="pill">Not yet</span>';
+    return '<button class="item" data-act="ciOpen" data-id="' + esc(p.id) + '"><div class="av' + (r ? ' reg' : '') + '">' + esc(L.initials(p.name)) + '</div><div class="t"><div class="n">' + esc(p.name) + '</div>' +
+      '<div class="m">' + esc([p.phone1 || p.phone2, p.church].filter(Boolean).join(' · ')) + '</div><div style="margin-top:4px">' + chips(p.meetingIds) + '</div></div>' + st + '</button>';
+  }
+
+  function ciSheet(p) {
+    var d = CI.d, r = p ? CI.regs[p.id] : null;
+    var editing = !!r, canEditReg = r && r.mine && (r.byId === S.boot.me.id || d.canCorrect) && !r.pending;
+    var otherCenter = r && !r.mine;
+    var fields = M.idx.fields.filter(function (f) { return f.k !== 'title'; });
+    var vals = p || {};
+    var title = r && r.title ? r.title : (p ? p.title : '');
+    var answers = r && r.answers ? r.answers : {};
+    var decOn = d.canRecordDecisions && !(r && r.pending);
+    var myDecs = r && CI.decs[r.id] ? CI.decs[r.id] : [];
+    var state = '';
+    if (r) state = '<div class="state ' + (otherCenter ? 'warn' : 'ok') + '"><b>' + (r.pending ? 'Saving…' : 'Already registered') + '</b> at ' + esc(centerName(r.centerId)) + (r.by ? ' by ' + esc(r.by) : '') + (r.at && !r.pending ? ' · ' + esc(String(r.at).slice(0, 16)) : '') + '</div>';
+    var detailsOpen = !p || (!editing && fields.some(function (f) { return f.req && !vals[f.k]; }));
+    var body = state + (p ? '<div style="margin:12px 0 4px">' + chips(p.meetingIds) + '</div>' + (contactLinks(p) ? '<div style="margin-top:6px">' + contactLinks(p) + '</div>' : '') : '<p class="help" style="margin-top:12px">Fill in the details. The app warns you if this person may already be on the list.</p>') +
+      (otherCenter ? '' :
+        '<div class="fld" data-k="title"><label class="l">Title</label><div class="chips" data-one="1">' + M.idx.titles.map(function (t) { return '<button type="button" class="ch' + (t === title ? ' on' : '') + '" data-act="chip" data-v="' + esc(t) + '">' + esc(t) + '</button>'; }).join('') + '</div></div>' +
+        d.meeting.questions.map(function (q) { return questionHTML(q, answers[q.id]); }).join('') +
+        (decOn && editing ? '<div class="fld"><label class="l">Decisions</label><div class="chips" id="ciDecs">' + d.decisionTypes.map(function (t) { return '<button type="button" class="ch' + (myDecs.indexOf(t.id) >= 0 ? ' on' : '') + '" data-act="chip" data-v="' + esc(t.id) + '">' + esc(t.name) + (t.scope === 'center' ? ' ·' : '') + '</button>'; }).join('') + '</div><p class="help">Only leaders and assistants see this.</p></div>' : '') +
+        (decOn && !editing ? '<div class="fld"><label class="l">Decisions <span class="sub">(if any)</span></label><div class="chips" id="ciDecs">' + d.decisionTypes.map(function (t) { return '<button type="button" class="ch" data-act="chip" data-v="' + esc(t.id) + '">' + esc(t.name) + '</button>'; }).join('') + '</div></div>' : '') +
+        (p ? '<details class="more"' + (detailsOpen ? ' open' : '') + '><summary>Details' + (d.canEditPerson ? ' · check and correct' : '') + '</summary>' : '<div>') +
+        fields.map(function (f) { return fieldHTML(f, vals[f.k], 'cf_'); }).join('') + (p ? '</details>' : '</div><div id="ciMatch"></div>'));
+    var foot = otherCenter ? '<button class="btn ghost" data-act="closeSheet">Close</button>'
+      : editing ? (canEditReg ? '<button class="btn danger" data-act="ciUndo">Undo</button><button class="btn" id="ciGo">Save changes</button>' : '<button class="btn ghost" data-act="closeSheet">Close</button>')
+        : '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="ciGo">' + (CI.d.meeting.status === 'open' ? 'Register' : 'Meeting not open') + '</button>';
+    L.openSheet(p ? p.name : 'New person', body, foot);
+    var box = $('sheetBody');
+    if (!p) {
+      var mt; box.addEventListener('input', function () { clearTimeout(mt); mt = setTimeout(function () { showMatches(readFields(box)); }, 250); });
+    }
+    if (editing && !canEditReg && !otherCenter) Array.prototype.forEach.call(box.querySelectorAll('input,button.ch'), function (x) { x.disabled = true; });
+    S.sheetHandler = function (act, el) {
+      if (act === 'useMatch') { L.closeSheet(); ciSheet(personById(el.dataset.id)); return true; }
+      if (act === 'ciUndo') {
+        if (!confirm('Undo this registration?')) return true;
+        busy(el, true, 'Undoing…');
+        api('undoRegistration', r.id).then(function () { delete CI.regs[p.id]; L.closeSheet(); toast('Registration undone'); drawCheckin(); }).catch(function (e) { busy(el, false); toast(e.message, true); });
+        return true;
+      }
+    };
+    var go = $('ciGo');
+    if (go) go.onclick = function () {
+      if (CI.d.meeting.status !== 'open') return toast('The meeting is not open.', true);
+      var miss = markMissing(box, fields, d.meeting.questions);
+      var f = readFields(box);
+      if (!f.first_name || !f.last_name) miss.unshift('First and last name');
+      if (!f.gender) miss.push('Gender');
+      miss = miss.filter(function (x, i) { return miss.indexOf(x) === i; });
+      if (miss.length) { var det = box.querySelector('details.more'); if (det) det.open = true; return toast('Please fill: ' + miss.join(', '), true); }
+      var person = {};
+      Object.keys(f).forEach(function (k) { if (k !== 'title' && (!p || String(f[k] || '') !== String(p[k] || ''))) person[k] = f[k]; });
+      var decs = $('ciDecs') ? Array.prototype.map.call($('ciDecs').querySelectorAll('.ch.on'), function (b) { return b.dataset.v; }) : undefined;
+      if (!p) {
+        var lm = localMatches(f, M.idx.people);
+        if (lm.strong.length && !S.confirmNew) { showMatches(f, true); return toast('This may already be someone on the list. Choose below.', true); }
+      }
+      S.confirmNew = false;
+      var payload = { clientId: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), meetingId: CI.mid, centerId: CI.center,
+        personId: p ? p.id : '', person: person, title: f.title || '', answers: readAnswers(box), confirmedNew: true };
+      if (decs !== undefined) payload.decisions = decs;
+      if (editing) { payload.regId = r.id; payload.centerId = r.centerId; }
+      enqueue(payload, p, f);
+      L.closeSheet();
+      celebrate(p ? p.name : fullName(f), editing ? 'Saved' : centerName(payload.centerId));
+      if ($('ciQ')) { $('ciQ').value = ''; drawResults(); setTimeout(function () { $('ciQ') && $('ciQ').focus(); }, 700); }
+    };
+  }
+  function showMatches(f, loud) {
+    var el = $('ciMatch'); if (!el) return;
+    var lm = localMatches(f, M.idx.people);
+    var list = lm.strong.concat(lm.name);
+    el.innerHTML = list.length ? '<div class="state ' + (lm.strong.length ? 'warn' : 'ok') + '" style="margin-top:12px"><b>This may already be:</b>' + list.map(function (x) {
+      return '<div style="display:flex;align-items:center;gap:8px;margin-top:8px"><div style="flex:1"><b>' + esc(x.p.name) + '</b><br><small>Same ' + esc(x.why.join(', ')) + ' · ' + esc(x.p.phone1 || x.p.phone2 || '') + '</small><br>' + chips(x.p.meetingIds) + '</div>' +
+        '<button type="button" class="btn soft" data-act="useMatch" data-id="' + esc(x.p.id) + '">Use this person</button></div>';
+    }).join('') + '<button type="button" class="linkbtn" data-act="notThem">No, it\'s someone else</button></div>' : '';
+    if (loud && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  function celebrate(name, sub) {
+    var d = $('celebrate'); if (!d) { d = document.createElement('div'); d.id = 'celebrate'; d.className = 'celebrate'; document.body.appendChild(d); }
+    d.innerHTML = '<div><div class="ring">' + I.check + '</div><h3>' + esc(name) + '</h3><p>' + esc(sub || '') + '</p></div>';
+    d.classList.add('show'); setTimeout(function () { d.classList.remove('show'); }, 850);
+    if (navigator.vibrate) try { navigator.vibrate(30); } catch (e) {}
+  }
+
+  /* --- background saving (works through network cuts) --- */
+  function applyQueuedLocally(q) {
+    var pid = q.payload.personId || q.tmpId;
+    if (!q.payload.personId && !personById(q.tmpId)) {
+      var np = { id: q.tmpId, meetingIds: [], title: q.fields.title || '' };
+      M.idx.fields.forEach(function (f) { np[f.k] = q.fields[f.k] || ''; });
+      prepPerson(np); M.idx.people.unshift(np);
+    }
+    if (!q.payload.regId) CI.regs[pid] = { id: 'pending', personId: pid, centerId: q.payload.centerId, by: S.boot.me.name, byId: S.boot.me.id, at: '', title: q.payload.title, answers: q.payload.answers, mine: true, pending: true };
+  }
+  function enqueue(payload, p, f) {
+    var q = { payload: payload, tmpId: p ? '' : 'tmp-' + payload.clientId, fields: f, name: p ? p.name : fullName(f) };
+    if (p && payload.person) { Object.keys(payload.person).forEach(function (k) { p[k] = payload.person[k]; }); prepPerson(p); }
+    CI.queue.push(q); saveQueue(); applyQueuedLocally(q); refreshCount();
+    if (payload.decisions && payload.regId) CI.decs[payload.regId] = payload.decisions.slice();
+    pump();
+  }
+  var pumping = false;
+  function pump() {
+    if (pumping || !CI || !CI.queue.length) return paintSync();
+    if (!navigator.onLine) return paintSync();
+    pumping = true; paintSync();
+    var q = CI.queue[0];
+    S.quietCall = true;
+    api('register', q.payload).then(function (res) {
+      CI.queue.shift(); saveQueue();
+      var pid = q.payload.personId || q.tmpId;
+      if (res.duplicate) {
+        toast(q.name + ' was already registered at ' + res.duplicate.center + ' by ' + res.duplicate.by + '. Not added twice.', true);
+        CI.regs[pid] = { id: res.duplicate.regId, personId: pid, centerId: '', by: res.duplicate.by, mine: res.duplicate.mine };
+      } else if (res.reg) {
+        if (q.tmpId) { var tp = personById(q.tmpId); if (tp) { tp.id = res.person.id; } delete CI.regs[q.tmpId]; pid = res.person.id; }
+        CI.regs[pid] = res.reg;
+        if (q.payload.decisions) CI.decs[res.reg.id] = q.payload.decisions.slice();
+      }
+      pumping = false; refreshCount(); drawResultsIfIdle(); pump();
+    }).catch(function (e) {
+      pumping = false;
+      if (e.code === 'NETWORK') { paintSync(); return setTimeout(pump, 15000); }
+      CI.queue.shift(); saveQueue();
+      delete CI.regs[q.payload.personId || q.tmpId];
+      toast('Not saved: ' + q.name + ' — ' + e.message, true);
+      drawResultsIfIdle(); pump();
+    });
+  }
+  function drawResultsIfIdle() { if (!$('sheet').classList.contains('show') && $('ciList')) drawResults(); }
+  function refreshCount() {
+    var c = $('ciCount'), a = $('ciAll'); if (!CI) return;
+    if (c) c.textContent = Object.keys(CI.regs).filter(function (k) { return CI.d.myCenters.indexOf(CI.regs[k].centerId) >= 0; }).length;
+    if (a) a.textContent = Object.keys(CI.regs).length;
+  }
+  function paintSync() {
+    var el = $('ciSync'); if (!el || !CI) return;
+    var n = CI.queue.length;
+    el.classList.toggle('hidden', !n);
+    el.innerHTML = n ? (navigator.onLine ? '<span class="spin dark"></span> Saving ' + n + ' to the sheet…' : 'No internet · ' + n + ' waiting on this phone. They are sent when the internet is back.') : '';
+  }
+  window.addEventListener('online', pump);
+  setInterval(function () { if (CI && CI.queue.length && !pumping) pump(); }, 20000);
+
+  /* ================= people ================= */
+  L.views.people = function () {
+    loading('Loading people…');
+    loadIndex(true).then(function () {
+      view('<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1"><h2>People</h2><p class="sub">' + M.idx.people.length + ' people from all meetings</p></div>' +
+        (has('reg.merge') ? '<a class="btn ghost" href="#/duplicates">' + I.merge + 'Duplicates</a>' : '') + '</div>' +
+        '<div class="searchbox"><span class="sic">' + I.search + '</span><input id="pQ" type="search" placeholder="Search name or phone…" autocomplete="off"></div><div id="pList" class="list"></div>');
+      var draw = function () {
+        var q = $('pQ').value, hits = norm(q).length >= 2 ? searchPeople(M.idx.people, q) : M.idx.people.slice(0, 30);
+        $('pList').innerHTML = (norm(q).length < 2 ? '<div class="group-h">Recently added</div>' : '') + (hits.length ? hits.map(function (p) {
+          return '<a class="item" style="text-decoration:none;color:inherit" href="#/person/' + esc(p.id) + '"><div class="av">' + esc(L.initials(p.name)) + '</div><div class="t"><div class="n">' + esc(p.name) + '</div>' +
+            '<div class="m">' + esc([p.gender, p.phone1 || p.phone2, p.church].filter(Boolean).join(' · ')) + '</div><div style="margin-top:4px">' + chips(p.meetingIds) + '</div></div></a>';
+        }).join('') : '<div class="hint">No one found.</div>');
+      };
+      var t; $('pQ').addEventListener('input', function () { clearTimeout(t); t = setTimeout(draw, 90); }); draw();
+    }).catch(fail);
+  };
+
+  L.views.person = function (id) {
+    loading();
+    Promise.all([api('personGet', id), M.idx ? null : loadIndex()]).then(function (r) {
+      var d = r[0], p = d.person;
+      setTitle(p.name);
+      var fields = d.fields;
+      view((d.redirectedFrom ? '<div class="state warn">' + esc(d.redirectedFrom) + ' was merged into this person.</div>' : '') +
+        '<div class="card hello"><div class="av">' + esc(L.initials(p.name)) + '</div><div style="min-width:0;flex:1"><h2>' + esc((p.title ? p.title + ' ' : '') + p.name) + '</h2><p class="sub">' + esc(p.id) + ' · ' + esc([p.gender, p.church].filter(Boolean).join(' · ')) + '</p>' +
+        (contactLinks(p) ? '<div style="margin-top:6px">' + contactLinks(p) + '</div>' : '') + '</div></div>' +
+        '<div class="card" style="margin-top:12px"><div style="display:flex;align-items:center"><b style="flex:1">Details</b>' + (d.canEdit ? '<button class="btn soft" data-act="personEdit">Edit</button>' : '') + '</div>' +
+        '<table class="kv">' + fields.map(function (f) { return '<tr><td>' + esc(f.l) + '</td><td>' + esc(p[f.k] || '—') + '</td></tr>'; }).join('') + '</table></div>' +
+        '<div class="card" style="margin-top:12px"><b>Meetings (' + d.registrations.length + ')</b>' + (d.registrations.length ? d.registrations.map(function (x) {
+          return '<div class="feed"><div><b>' + esc(x.meeting) + '</b><div class="sub">' + esc([x.center, x.title].filter(Boolean).join(' · ')) + '</div></div><div class="sub" style="text-align:right">' + esc(x.how === 'import' ? 'Imported' : x.by) + '<br>' + esc(String(x.at).slice(0, 10)) + '</div></div>';
+        }).join('') : '<p class="sub">No meetings yet.</p>') + '</div>' +
+        (d.decisions.length ? '<div class="card" style="margin-top:12px"><b>Decisions</b>' + d.decisions.map(function (x) { return '<div class="feed"><div><b>' + esc(x.type) + '</b><div class="sub">' + esc(x.meeting + ' · ' + x.center) + '</div></div><div class="sub">' + esc(x.by) + '</div></div>'; }).join('') + '</div>' : '') +
+        (d.mergedFrom.length ? '<p class="sub" style="margin-top:10px">Merged into this record: ' + d.mergedFrom.map(function (x) { return esc(x.name + ' (' + x.id + ')'); }).join(', ') + '</p>' : '') +
+        (has('reg.flagDup') ? '<button class="btn ghost wide" style="margin-top:12px" data-act="flagDup" data-id="' + esc(p.id) + '">' + I.merge + 'This person is on the list twice</button>' : '') +
+        (d.history.length ? '<details class="more"><summary>Changes (' + d.history.length + ')</summary>' + d.history.map(function (h) {
+          var f = fields.filter(function (x) { return x.k === h.field; })[0];
+          return '<div class="feed"><div><b>' + esc(f ? f.l : h.field) + '</b><div class="sub">' + esc(h.old || '—') + ' → ' + esc(h.nw || '—') + '</div></div><div class="sub" style="text-align:right">' + esc(h.by) + '<br>' + esc(String(h.at).slice(0, 10)) + '</div></div>';
+        }).join('') + '</details>' : ''));
+      M.person = d;
+    }).catch(fail);
+  };
+  function personEdit() {
+    var d = M.person, p = d.person;
+    L.openSheet('Edit ' + p.name, d.fields.map(function (f) { return fieldHTML(f, p[f.k], 'pe_'); }).join(''), '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="peSave">Save</button>');
+    $('peSave').onclick = function () {
+      var btn = this; busy(btn, true);
+      api('personSave', p.id, readFields($('sheetBody'))).then(function (r) { L.closeSheet(); toast(r.changes ? 'Saved' : 'Nothing changed'); M.idxAt = 0; L.route(); }).catch(function (e) { busy(btn, false); toast(e.message, true); });
+    };
+  }
+  function flagDup(id) {
+    var me = M.idx.people.filter(function (x) { return x.id === id; })[0] || { name: '' };
+    L.openSheet('On the list twice', '<p class="sub" style="margin-top:12px">Find the other record of <b>' + esc(me.name) + '</b>. A coordinator will check and merge them.</p>' +
+      '<div class="searchbox" style="position:static;margin-top:10px"><span class="sic">' + I.search + '</span><input id="fdQ" type="search" placeholder="Search…"></div><div id="fdList" class="list"></div>' +
+      '<label class="l" for="fdWhy">Why <span class="sub">(optional)</span></label><input id="fdWhy" placeholder="e.g. same person, new phone number">', '<button class="btn ghost" data-act="closeSheet">Cancel</button>');
+    var draw = function () {
+      $('fdList').innerHTML = searchPeople(M.idx.people.filter(function (x) { return x.id !== id; }), $('fdQ').value).slice(0, 10).map(function (p) {
+        return '<button class="item" data-act="fdPick" data-id="' + esc(p.id) + '"><div class="t"><div class="n">' + esc(p.name) + '</div><div class="m">' + esc([p.phone1 || p.phone2, p.church].filter(Boolean).join(' · ')) + '</div></div><span class="pill a">Flag</span></button>';
+      }).join('');
+    };
+    var t; $('fdQ').addEventListener('input', function () { clearTimeout(t); t = setTimeout(draw, 120); }); $('fdQ').value = me.last_name || ''; draw();
+    S.sheetHandler = function (act, el) {
+      if (act !== 'fdPick') return;
+      busy(el, true, 'Flagging…');
+      api('flagDuplicate', id, el.dataset.id, $('fdWhy').value).then(function () { L.closeSheet(); toast('Flagged. A coordinator will check it.'); }).catch(function (e) { busy(el, false); toast(e.message, true); });
+      return true;
+    };
+  }
+
+  /* ================= duplicates ================= */
+  L.views.duplicates = function () {
+    loading('Looking for the same person twice…');
+    Promise.all([api('dupCandidates'), has('reg.unmerge') || has('reg.merge') ? api('mergesList') : []]).then(function (r) {
+      M.pairs = r[0];
+      view('<h2>Possible duplicates</h2><p class="sub">' + r[0].length + ' pair' + (r[0].length === 1 ? '' : 's') + ' to check. Strongest first.</p><div class="list">' +
+        (r[0].length ? r[0].map(function (x, i) {
+          return '<button class="item" data-act="dupOpen" data-i="' + i + '"><div class="t"><div class="n">' + esc(x.a.name) + ' · ' + esc(x.b.name) + '</div><div class="m">' + esc(x.why.join(' · ')) + '</div></div>' + (x.why.some(function (w) { return /PH Code|phone|email|birth/.test(w); }) ? '<span class="pill r">Likely</span>' : '<span class="pill a">Check</span>') + '</button>';
+        }).join('') : '<div class="hint">Nothing to check. 🎉</div>') + '</div>' +
+        (r[1].length ? '<details class="more"><summary>Merges done (' + r[1].length + ')</summary>' + r[1].map(function (g) {
+          return '<div class="feed"><div><b>' + esc(g.keepName) + '</b> ← ' + esc(g.dropName) + '<div class="sub">' + esc(g.by + ' · ' + String(g.at).slice(0, 16) + ' · ' + g.moved + ' meetings') + '</div></div>' +
+            (g.status === 'done' && has('reg.unmerge') ? '<button class="btn ghost" data-act="unmerge" data-id="' + esc(g.id) + '">Undo</button>' : '<span class="sub">' + (g.status === 'undone' ? 'Undone' : '') + '</span>') + '</div>';
+        }).join('') + '</details>' : ''));
+    }).catch(fail);
+  };
+  function dupOpen(i) {
+    var x = M.pairs[i], fields = (M.idx && M.idx.fields) || [];
+    var st = { keep: x.a.meetings >= x.b.meetings ? 'a' : 'b' };
+    var body = function () {
+      var K = x[st.keep], O = x[st.keep === 'a' ? 'b' : 'a'];
+      return '<p class="sub" style="margin-top:12px">' + esc(x.why.join(' · ')) + '</p><p class="l">Keep which record?</p><div class="chips">' +
+        ['a', 'b'].map(function (k) { return '<button class="ch' + (st.keep === k ? ' on' : '') + '" data-act="dupKeep" data-v="' + k + '">' + esc(x[k].id) + ' · ' + x[k].meetings + ' meeting' + (x[k].meetings === 1 ? '' : 's') + '</button>'; }).join('') + '</div>' +
+        '<p class="help">The other record\'s meetings and decisions move to the one you keep. Choose the value to keep for each detail.</p>' +
+        '<table class="kv cmp">' + fields.map(function (f) {
+          var a = K[f.k] || '', b = O[f.k] || '';
+          if (!a && !b) return '';
+          if (a === b) return '<tr><td>' + esc(f.l) + '</td><td colspan="2">' + esc(a) + '</td></tr>';
+          return '<tr><td>' + esc(f.l) + '</td><td><label class="check"><input type="radio" name="f_' + f.k + '" value="' + esc(a) + '"' + (a ? ' checked' : '') + '> ' + esc(a || '—') + '</label></td>' +
+            '<td><label class="check"><input type="radio" name="f_' + f.k + '" value="' + esc(b) + '"' + (!a ? ' checked' : '') + '> ' + esc(b || '—') + '</label></td></tr>';
+        }).join('') + '</table>';
+    };
+    L.openSheet('Same person?', body(), '<button class="btn ghost" data-act="dupDiff">Not the same</button><button class="btn" id="dupMerge">Merge</button>');
+    S.sheetHandler = function (act, el) {
+      if (act === 'dupKeep') { st.keep = el.dataset.v; $('sheetBody').innerHTML = body(); return true; }
+      if (act === 'dupDiff') {
+        busy(el, true, 'Saving…');
+        api('markDifferent', x.a.id, x.b.id).then(function () { L.closeSheet(); toast('Marked as different people'); L.route(); }).catch(function (e) { busy(el, false); toast(e.message, true); });
+        return true;
+      }
+    };
+    $('dupMerge').onclick = function () {
+      var btn = this, keep = x[st.keep], drop = x[st.keep === 'a' ? 'b' : 'a'], chosen = {};
+      fields.forEach(function (f) { var r = $('sheetBody').querySelector('input[name="f_' + f.k + '"]:checked'); if (r) chosen[f.k] = r.value; });
+      if (!confirm('Merge ' + drop.name + ' (' + drop.id + ') into ' + keep.name + ' (' + keep.id + ')?')) return;
+      busy(btn, true, 'Merging…');
+      api('mergePeople', keep.id, drop.id, chosen).then(function (r) { L.closeSheet(); toast('Merged · ' + r.moved + ' meeting' + (r.moved === 1 ? '' : 's') + ' moved'); M.idxAt = 0; L.route(); })
+        .catch(function (e) { busy(btn, false); toast(e.message, true); });
+    };
+  }
+
+  /* ================= import wizard ================= */
+  var IM = null;
+  var TARGET_LABELS = function () {
+    var o = { skip: "Don't import", question: 'Meeting question (keep the answers)', center: 'Center', registered_at: 'Registered on (date)', full_name: 'Full name (split into first and last)' };
+    ((M.idx && M.idx.fields) || IM.fields || []).forEach(function (f) { o[f.k] = f.l; });
+    return o;
+  };
+  L.views.import = function (mid) {
+    loading();
+    Promise.all([api('meetingsList'), loadBasics(), loadIndex().catch(function () { return null; })]).then(function (r) {
+      M.meetings = r[0];
+      IM = { mid: mid || '', step: 1 };
+      drawImport();
+    }).catch(fail);
+  };
+  function drawImport() {
+    if (IM.step === 1) {
+      view('<h2>Import an old meeting</h2><p class="sub">Bring in MLR, SAYCO or any other list. Each row is matched to the people already here: same PH Code, phone or email is the same person; same name only is shown for you to check.</p>' +
+        '<div class="card" style="margin-top:12px"><p class="l" style="margin-top:0">1. Which meeting?</p><select id="imM"><option value="">— Choose —</option>' + M.meetings.map(function (m) { return '<option value="' + esc(m.id) + '"' + (m.id === IM.mid ? ' selected' : '') + '>' + esc(m.short) + ' (' + (STATUS[m.status] || [''])[0] + ', ' + m.registered + ' registered)</option>'; }).join('') + '</select>' +
+        (has('meetings.edit') ? '<button class="linkbtn" data-act="newMeeting">+ Create the meeting first (e.g. MLR 2024)</button>' : '') +
+        '<p class="l">2. Where is the list?</p><div class="chips"><button class="ch on" data-act="imSrc" data-v="sheet">Google Sheet link</button><button class="ch" data-act="imSrc" data-v="file">Excel or CSV file</button></div>' +
+        '<div id="imSheet"><input id="imUrl" placeholder="https://docs.google.com/spreadsheets/d/…" style="margin-top:10px"><p class="help">The sheet must be shared with the Google account that owns LivingSeed Meetings.</p></div>' +
+        '<div id="imFile" class="hidden"><input id="imF" type="file" accept=".xlsx,.xls,.csv" style="margin-top:10px"></div>' +
+        '<button class="btn wide" style="margin-top:16px" data-act="imNext1">Next: match the columns</button></div>');
+      return;
+    }
+    if (IM.step === 2) {
+      var labels = TARGET_LABELS(), opts = Object.keys(labels);
+      view('<h2>Match the columns</h2><p class="sub">' + IM.pre.rowCount + ' rows' + (IM.pre.tab ? ' in tab “' + esc(IM.pre.tab) + '”' : '') + '. Check what each column is. The app remembers this for the next meeting of the series.</p>' +
+        (IM.pre.tabs && IM.pre.tabs.length > 1 ? '<label class="l">Tab</label><select id="imTab">' + IM.pre.tabs.map(function (t) { return '<option' + (t === IM.pre.tab ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select>' : '') +
+        '<div class="list">' + IM.pre.headers.map(function (h, j) {
+          var sample = IM.pre.sample.map(function (r) { return r[j]; }).filter(Boolean).slice(0, 2).join(' · ');
+          return '<div class="card" style="padding:12px"><b>' + esc(h || '(no heading)') + '</b><div class="sub" style="font-size:12.5px;margin:2px 0 8px">' + esc(sample || 'empty') + '</div>' +
+            '<select class="imMap" data-j="' + j + '">' + opts.map(function (k) { return '<option value="' + k + '"' + (IM.mapping[j] === k ? ' selected' : '') + '>' + esc(labels[k]) + '</option>'; }).join('') + '</select></div>';
+        }).join('') + '</div>' +
+        '<label class="l" for="imDef">Center for rows without a known center</label><select id="imDef"><option value="">— None: skip those rows —</option>' + (S.cache.centers || []).map(function (c) { return '<option value="' + esc(c.id) + '"' + (IM.def === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select>' +
+        '<div class="acts"><button class="btn ghost" data-act="imBack">Back</button><button class="btn" data-act="imNext2">Next: check</button></div>');
+      if ($('imTab')) $('imTab').onchange = function () { IM.source.tab = this.value; imStep1(); };
+      return;
+    }
+    if (IM.step === 3) {
+      var p = IM.prev;
+      view('<h2>Check before importing</h2><div class="ci-stats" style="margin-top:10px"><div><b>' + p.linked + '</b><span>Already here (same phone, email or PH Code)</span></div><div><b>' + p.created + '</b><span>New people</span></div><div><b>' + p.check + '</b><span>Same name: check</span></div></div>' +
+        (p.sameAsRow ? '<p class="sub" style="margin-top:10px">' + p.sameAsRow + ' row(s) repeat someone earlier in the file and are counted once.</p>' : '') +
+        (p.already ? '<p class="sub">' + p.already + ' are already registered for this meeting and are skipped.</p>' : '') +
+        (p.problems.length ? '<details class="more" open><summary>' + p.problems.length + ' row(s) will be skipped</summary>' + p.problems.slice(0, 50).map(function (x) { return '<div class="feed"><div>Row ' + x.row + ' · ' + esc(x.name || '(no name)') + '</div><div class="sub">' + esc(x.reason) + '</div></div>'; }).join('') + '</details>' : '') +
+        (p.checks.length ? '<div class="card" style="margin-top:12px"><div style="display:flex;align-items:center;gap:8px"><b style="flex:1">Same name: is it the same person?</b><button class="btn ghost" data-act="imAll" data-v="same">All same</button><button class="btn ghost" data-act="imAll" data-v="new">All new</button></div>' +
+          p.checks.map(function (x) {
+            var c = x.candidate || {}, ch = IM.choices[x.row] || 'new';
+            return '<div class="feed"><div style="min-width:0"><b>Row ' + x.row + ': ' + esc(x.name) + '</b><div class="sub">' + esc([x.phone, x.church].filter(Boolean).join(' · ')) + '</div><div class="sub">Here: ' + esc(c.name || '') + ' · ' + esc([c.phone1 || c.phone2, c.church].filter(Boolean).join(' · ')) + '</div></div>' +
+              '<div class="chips" style="flex:none"><button class="ch' + (ch === 'same' ? ' on' : '') + '" data-act="imChoice" data-row="' + x.row + '" data-v="same">Same</button><button class="ch' + (ch === 'new' ? ' on' : '') + '" data-act="imChoice" data-row="' + x.row + '" data-v="new">New</button></div></div>';
+          }).join('') + '</div>' : '') +
+        '<label class="check" style="margin-top:14px"><input type="checkbox" id="imClose" checked><span>Close the meeting after importing<small>For past meetings. Leave it open only if registration is still going on.</small></span></label>' +
+        '<div class="acts"><button class="btn ghost" data-act="imBack">Back</button><button class="btn" data-act="imCommit">Import ' + (p.linked + p.created + p.check) + ' registrations</button></div>');
+      return;
+    }
+    if (IM.step === 4) {
+      var res = IM.res;
+      view('<div class="card" style="text-align:center"><div class="ring" style="margin:10px auto">' + I.check + '</div><h2>Imported</h2><p class="sub" style="margin-top:6px">' + res.registrations + ' registrations · ' + res.newPeople + ' new people · ' + res.linked + ' linked to people already here' +
+        (res.detailsFilled ? ' · ' + res.detailsFilled + ' missing details filled in' : '') + (res.skipped ? ' · ' + res.skipped + ' rows skipped' : '') + '</p>' +
+        '<div class="acts" style="justify-content:center"><a class="btn soft" href="#/meeting/' + esc(IM.mid) + '">Open the meeting</a><button class="btn ghost" data-act="imAgain">Import another</button>' + (has('reg.merge') ? '<a class="btn ghost" href="#/duplicates">Check duplicates</a>' : '') + '</div></div>');
+    }
+  }
+  function imStep1() {
+    var btn = document.querySelector('[data-act=imNext1]');
+    busy(btn, true, 'Reading the list…');
+    var go = function (source) {
+      IM.source = source;
+      return api('importPreview', { meetingId: IM.mid, source: source }).then(function (r) {
+        IM.pre = r; IM.fields = r.fields; IM.mapping = r.suggested.slice(); IM.choices = {}; IM.step = 2; drawImport();
+      });
+    };
+    var p;
+    if (IM.src === 'file') {
+      var f = $('imF') && $('imF').files[0];
+      if (!f && IM.source && IM.source.headers) p = go({ headers: IM.source.headers, rows: IM.source.rows });
+      else if (!f) { busy(btn, false); return toast('Choose the file.', true); }
+      else p = loadXlsx().then(function (X) {
+        return f.arrayBuffer().then(function (buf) {
+          var wb = X.read(buf, { type: 'array', cellDates: false });
+          var ws = wb.Sheets[wb.SheetNames[0]];
+          var aoa = X.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+          if (!aoa.length) throw new Error('The file is empty.');
+          return go({ headers: aoa[0].map(String), rows: aoa.slice(1).map(function (r) { return r.map(String); }) });
+        });
+      });
+    } else {
+      var url = IM.source && IM.source.url ? IM.source.url : ($('imUrl') ? $('imUrl').value.trim() : '');
+      if (!url) { busy(btn, false); return toast('Paste the Google Sheet link.', true); }
+      p = go({ url: url, tab: IM.source && IM.source.tab });
+    }
+    p.catch(function (e) { busy(btn, false); toast(e.message, true); });
+  }
+  function readMapping() { return Array.prototype.map.call(document.querySelectorAll('.imMap'), function (s) { return s.value; }); }
+  function imPreview(btn) {
+    IM.mapping = readMapping(); IM.def = $('imDef').value;
+    if (IM.mapping.indexOf('first_name') < 0 && IM.mapping.indexOf('full_name') < 0) return toast('Choose which column is the first name (or full name).', true);
+    busy(btn, true, 'Matching…');
+    api('importPreview', { meetingId: IM.mid, source: IM.source, mapping: IM.mapping, defaultCenterId: IM.def }).then(function (r) { IM.prev = r; IM.step = 3; drawImport(); window.scrollTo(0, 0); })
+      .catch(function (e) { busy(btn, false); toast(e.message, true); });
+  }
+  function imCommit(btn) {
+    busy(btn, true, 'Importing… this can take a minute');
+    api('importCommit', { meetingId: IM.mid, source: IM.source, mapping: IM.mapping, defaultCenterId: IM.def, choices: IM.choices, closeMeeting: $('imClose').checked })
+      .then(function (r) { IM.res = r; IM.step = 4; M.idxAt = 0; drawImport(); }).catch(function (e) { busy(btn, false); toast(e.message, true); });
+  }
+
+  /* ================= decision types ================= */
+  L.views.dectypes = function () {
+    loading();
+    Promise.all([api('decisionTypesList'), loadBasics()]).then(function (r) {
+      var ts = r[0], my = S.boot.me;
+      var canNat = has('dec.types'), canCenter = has('dec.centerTypes') || canNat;
+      view('<div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><h2>Decision types</h2><p class="sub">National types are used everywhere. Centers can add their own.</p></div>' +
+        (canNat || canCenter ? '<button class="btn" data-act="dtNew">' + I.plus + 'Add</button>' : '') + '</div>' +
+        ['national', 'center'].map(function (sc) {
+          var list = ts.filter(function (t) { return t.scope === sc; });
+          return '<div class="group-h">' + (sc === 'national' ? 'National' : 'Center types') + '</div><div class="list" style="margin-top:4px">' + (list.length ? list.map(function (t) {
+            return '<div class="item' + (t.status !== 'active' ? ' off' : '') + '"><div class="t"><div class="n">' + esc(t.name) + '</div><div class="m">' + esc(t.centerName || 'All centers') + (t.status !== 'active' ? ' · switched off' : '') + '</div></div>' +
+              (t.canEdit ? '<button class="btn ghost" data-act="dtToggle" data-id="' + esc(t.id) + '" data-name="' + esc(t.name) + '" data-on="' + (t.status === 'active' ? '0' : '1') + '">' + (t.status === 'active' ? 'Switch off' : 'Switch on') + '</button>' : '') + '</div>';
+          }).join('') : '<p class="sub">None yet.</p>') + '</div>';
+        }).join(''));
+      M.dtCan = { nat: canNat, center: canCenter, centers: my.national ? (S.cache.centers || []).filter(function (c) { return c.status === 'active'; }) : (S.cache.centers || []).filter(function (c) { return my.centers.indexOf(c.id) >= 0; }) };
+    }).catch(fail);
+  };
+  function dtNew() {
+    var c = M.dtCan;
+    L.openSheet('Add a decision type', '<label class="l" for="dtName">Name</label><input id="dtName" placeholder="e.g. Baptism class">' +
+      '<label class="l">For</label><select id="dtScope">' + (c.nat ? '<option value="national">All centers (national)</option>' : '') + c.centers.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.name) + ' only</option>'; }).join('') + '</select>',
+      '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="dtSave">Add</button>');
+    $('dtSave').onclick = function () {
+      var btn = this, v = $('dtScope').value; busy(btn, true);
+      api('decisionTypeSave', { name: $('dtName').value, scope: v === 'national' ? 'national' : 'center', centerId: v === 'national' ? '' : v }).then(function () { L.closeSheet(); toast('Added'); L.route(); }).catch(function (e) { busy(btn, false); toast(e.message, true); });
+    };
+  }
+
+  /* ================= reports ================= */
+  function g(o) { return o ? o.male + ' M · ' + o.female + ' F' + (o.other ? ' · ' + o.other + ' ?' : '') : ''; }
+  function cardsHTML(rep) {
+    var c = function (label, o) { return '<div class="mc"><span>' + label + '</span><b>' + (o ? o.total : 0) + '</b><small>' + g(o) + '</small></div>'; };
+    return '<div class="mcards">' + c('Registered', rep.total) + c('Returning', rep.returning) + c('New', rep.newcomers) + (rep.decisions ? c('Decisions', rep.decisions.total) : '') + '</div>';
+  }
+  function table(head, rows) {
+    return '<div class="tw"><table class="rt"><tr>' + head.map(function (h, i) { return '<th' + (i ? ' class="n"' : '') + '>' + esc(h) + '</th>'; }).join('') + '</tr>' +
+      rows.map(function (r) { return '<tr>' + r.map(function (c, i) { return '<td' + (i ? ' class="n"' : '') + '>' + (c && c.html ? c.html : esc(c)) + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div>';
+  }
+  L.views.reports = function (mid, cid) {
+    loading('Counting…');
+    api('meetingsList').then(function (ms) {
+      M.meetings = ms;
+      if (!ms.length) return view('<div class="hint">No meetings yet.</div>');
+      var chosen = mid ? ms.filter(function (m) { return m.id === mid; })[0] : (ms.filter(function (m) { return m.status === 'open'; })[0] || ms[0]);
+      if (!chosen) chosen = ms[0];
+      var myC = S.boot.me.national ? chosen.allCenters : S.boot.me.centers;
+      return Promise.all([api('meetingReport', chosen.id, cid || ''), api('seriesReport', chosen.seriesId, cid || ''), loadBasics()]).then(function (r) {
+        var rep = r[0], ser = r[1];
+        setTitle('Reports · ' + chosen.short);
+        var decs = rep.decisions;
+        view('<div class="bar" style="margin-top:0"><select id="rM">' + ms.map(function (m) { return '<option value="' + esc(m.id) + '"' + (m.id === chosen.id ? ' selected' : '') + '>' + esc(m.short) + '</option>'; }).join('') + '</select>' +
+          '<select id="rC">' + (S.boot.me.national ? '<option value="">All centers</option>' : (myC.length > 1 ? '<option value="">My centers</option>' : '')) + myC.map(function (c) { return '<option value="' + esc(c) + '"' + (c === cid ? ' selected' : '') + '>' + esc(centerName(c)) + '</option>'; }).join('') + '</select>' +
+          (has('rep.export') ? '<button class="btn soft" data-act="exportMeeting" data-id="' + esc(chosen.id) + '" data-c="' + esc(cid || '') + '">' + I.download + 'Excel</button>' : '') + '</div>' +
+          cardsHTML(rep) +
+          (rep.previous ? '<p class="sub" style="margin-top:8px">' + esc(rep.previous.name) + ': ' + rep.previous.total.total + ' registered (' + g(rep.previous.total) + '). ' + (rep.total.total >= rep.previous.total.total ? '▲ ' : '▼ ') + Math.abs(rep.total.total - rep.previous.total.total) + '</p>' : '') +
+          '<div class="card" style="margin-top:12px"><b>By center</b>' + table(['Center', 'Male', 'Female', 'Total'].concat(decs ? ['Decisions'] : []), rep.perCenter.map(function (x) {
+            var dc = decs ? (decs.byCenter.filter(function (y) { return y.center === x.center; })[0] || { total: 0 }) : null;
+            return [x.center, x.male, x.female, x.total].concat(dc ? [dc.total] : []);
+          })) + '</div>' +
+          (decs ? '<div class="card" style="margin-top:12px"><b>Decisions by type and gender</b>' + table(['Decision type', 'Male', 'Female', 'Total'], decs.byType.map(function (t) {
+            return [{ html: esc(t.name) + (t.scope === 'center' ? ' <span class="pill">' + esc(t.center) + '</span>' : '') }, t.male, t.female, t.total];
+          }).concat([[{ html: '<b>All decisions</b>' }, decs.total.male, decs.total.female, decs.total.total]])) + '</div>' : '') +
+          '<div class="card" style="margin-top:12px"><b>Age groups</b>' + table(['Age', 'Male', 'Female', 'Total'], rep.ages.filter(function (a) { return a.total; }).map(function (a) { return [a.group, a.male, a.female, a.total]; })) + '</div>' +
+          '<div class="card" style="margin-top:12px"><b>' + esc((ser[0] && ser[0].series) || 'Series') + ' over the years</b>' + table(['Meeting', 'Male', 'Female', 'Total', 'First time'].concat(ser.some(function (s) { return s.decisions; }) ? ['Decisions'] : []), ser.map(function (s) {
+            return [s.short, s.total.male, s.total.female, s.total.total, s.firstTime].concat(ser.some(function (x) { return x.decisions; }) ? [s.decisions ? s.decisions.total : '—'] : []);
+          })) + '</div>' +
+          '<div class="card" style="margin-top:12px"><b>Registrars</b>' + table(['Registered by', 'People'], rep.registrars.map(function (x) { return [x.name, x.count]; })) + '</div>' +
+          '<div class="card" style="margin-top:12px"><b>Lists of people</b><p class="sub">Phone numbers included, for follow-up.</p><div class="acts">' +
+          '<button class="btn soft" data-act="listFirst" data-id="' + esc(chosen.id) + '">First-timers at ' + esc(chosen.short) + '</button>' +
+          '<button class="btn soft" data-act="listStopped" data-id="' + esc(chosen.id) + '">Stopped coming</button>' +
+          '<button class="btn soft" data-act="listNotIn">Came to one series, not another</button></div></div>');
+        var nav = function () { location.hash = '#/reports/' + $('rM').value + ($('rC').value ? '/' + $('rC').value : ''); };
+        $('rM').onchange = function () { $('rC').value = ''; nav(); }; $('rC').onchange = nav;
+        M.repCenter = cid || '';
+      });
+    }).catch(fail);
+  };
+  function showList(title, people) {
+    L.openSheet(title + ' (' + people.length + ')', people.length ? people.map(function (p) {
+      return '<div class="feed"><div style="min-width:0"><a href="#/person/' + esc(p.id) + '" data-act="closeSheet"><b>' + esc(p.name) + '</b></a><div class="sub">' + esc([p.gender, p.center, p.church].filter(Boolean).join(' · ')) + '</div><div style="margin-top:4px">' + contactLinks(p) + '</div></div></div>';
+    }).join('') : '<div class="hint">No one.</div>', (people.length && has('rep.export') ? '<button class="btn soft" id="lsXl">' + I.download + 'Excel</button>' : '') + '<button class="btn ghost" data-act="closeSheet">Close</button>');
+    if ($('lsXl')) $('lsXl').onclick = function () {
+      downloadXlsx(title, ['ID', 'Name', 'Gender', 'Phone (Orange)', 'Phone (Lonestar)', 'Email', 'Church', 'Community', 'Last center', 'Meetings'],
+        people.map(function (p) { return [p.id, p.name, p.gender, p.phone1, p.phone2, p.email, p.church, p.community, p.center, p.meetings]; })).catch(function (e) { toast(e.message, true); });
+    };
+  }
+
+  /* ================= events ================= */
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-act]'); if (!el || !S.boot) return;
+    var act = el.dataset.act;
+    if (act === 'chip') {
+      var grp = el.parentElement;
+      if (grp.dataset.one) { var was = el.classList.contains('on'); grp.querySelectorAll('.ch').forEach(function (b) { b.classList.remove('on'); }); if (!was) el.classList.add('on'); }
+      else el.classList.toggle('on');
+      if ($('ciMatch') && $('sheetBody').contains(el)) { var f = readFields($('sheetBody')); showMatches(f); }
+      return;
+    }
+    switch (act) {
+      case 'newMeeting': return loadBasics().then(function () { meetingEditor(null); });
+      case 'editMeeting': return Promise.all([api('meetingGet', el.dataset.id), loadBasics(), M.meetings ? null : api('meetingsList').then(function (r) { M.meetings = r; })]).then(function (r) { meetingEditor(r[0]); }).catch(function (x) { toast(x.message, true); });
+      case 'setStatus': {
+        var v = el.dataset.v;
+        if (v === 'closed' && !confirm('Close this meeting? Registration stops; reports stay.')) return;
+        busy(el, true, 'Working…');
+        return api('meetingSetStatus', el.dataset.id, v).then(function () { toast(v === 'open' ? 'Meeting is open' : 'Meeting closed'); L.route(); }).catch(function (x) { busy(el, false); toast(x.message, true); });
+      }
+      case 'exportMeeting':
+        busy(el, true, 'Preparing…');
+        return api('exportRows', el.dataset.id, el.dataset.c || '').then(function (r) { return downloadXlsx(r.name, r.head, r.rows); }).then(function () { busy(el, false); toast('Downloaded'); })
+          .catch(function (x) { busy(el, false); toast(x.message, true); });
+      case 'ciCenter': CI.center = el.dataset.v; L.sset('ls_center_' + CI.mid, CI.center); return drawCheckin();
+      case 'ciOpen': return ciSheet(personById(el.dataset.id));
+      case 'ciNew': return ciSheet(null);
+      case 'notThem': S.confirmNew = true; $('ciMatch').innerHTML = '<div class="state ok" style="margin-top:12px">OK, registering as a new person.</div>'; return;
+      case 'personEdit': return personEdit();
+      case 'flagDup': return flagDup(el.dataset.id);
+      case 'dupOpen': return dupOpen(Number(el.dataset.i));
+      case 'unmerge':
+        if (!confirm('Undo this merge? Both records come back as they were.')) return;
+        busy(el, true, 'Undoing…');
+        return api('unmerge', el.dataset.id).then(function () { toast('Merge undone'); M.idxAt = 0; L.route(); }).catch(function (x) { busy(el, false); toast(x.message, true); });
+      case 'imSrc':
+        IM.src = el.dataset.v; IM.source = null;
+        el.parentElement.querySelectorAll('.ch').forEach(function (b) { b.classList.toggle('on', b === el); });
+        $('imSheet').classList.toggle('hidden', IM.src === 'file'); $('imFile').classList.toggle('hidden', IM.src !== 'file'); return;
+      case 'imNext1': IM.mid = $('imM').value; if (!IM.mid) return toast('Choose the meeting.', true); IM.source = null; return imStep1();
+      case 'imBack': IM.step--; return drawImport();
+      case 'imNext2': return imPreview(el);
+      case 'imChoice': IM.choices[el.dataset.row] = el.dataset.v; el.parentElement.querySelectorAll('.ch').forEach(function (b) { b.classList.toggle('on', b === el); }); return;
+      case 'imAll': IM.prev.checks.forEach(function (x) { IM.choices[x.row] = el.dataset.v; }); return drawImport();
+      case 'imCommit': return imCommit(el);
+      case 'imAgain': IM = { mid: '', step: 1 }; return drawImport();
+      case 'dtNew': return dtNew();
+      case 'dtToggle':
+        busy(el, true, '…');
+        return api('decisionTypeSave', { id: el.dataset.id, name: el.dataset.name, active: el.dataset.on === '1' }).then(function () { L.route(); }).catch(function (x) { busy(el, false); toast(x.message, true); });
+      case 'listFirst': busy(el, true, 'Finding…'); return api('listReport', 'firstTimers', { a: el.dataset.id, centerId: M.repCenter }).then(function (r) { busy(el, false); showList('First-timers', r); }).catch(function (x) { busy(el, false); toast(x.message, true); });
+      case 'listStopped': {
+        var ms = M.meetings.filter(function (m) { return m.id !== el.dataset.id; });
+        var cur = M.meetings.filter(function (m) { return m.id === el.dataset.id; })[0];
+        L.openSheet('Stopped coming', '<label class="l">Came to</label><select id="lsA">' + ms.map(function (m) { return '<option value="' + esc(m.id) + '">' + esc(m.short) + '</option>'; }).join('') + '</select><label class="l">But not to</label><select id="lsB">' + M.meetings.map(function (m) { return '<option value="' + esc(m.id) + '"' + (m.id === cur.id ? ' selected' : '') + '>' + esc(m.short) + '</option>'; }).join('') + '</select>',
+          '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="lsGo">Show the list</button>');
+        $('lsGo').onclick = function () { var b = this; busy(b, true, 'Finding…'); api('listReport', 'stopped', { a: $('lsA').value, b: $('lsB').value, centerId: M.repCenter }).then(function (r) { showList('Stopped coming', r); }).catch(function (x) { busy(b, false); toast(x.message, true); }); };
+        return;
+      }
+      case 'listNotIn':
+        return loadBasics().then(function () {
+          L.openSheet('Came to one series, not another', '<label class="l">Came to</label><select id="lsA">' + M.series.map(function (s) { return '<option value="' + esc(s.id) + '">' + esc(s.name) + '</option>'; }).join('') + '</select><label class="l">Never came to</label><select id="lsB">' + M.series.map(function (s, i) { return '<option value="' + esc(s.id) + '"' + (i === 1 ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select>',
+            '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="lsGo">Show the list</button>');
+          $('lsGo').onclick = function () { var b = this; busy(b, true, 'Finding…'); api('listReport', 'notIn', { a: $('lsA').value, b: $('lsB').value, centerId: M.repCenter }).then(function (r) { showList($('lsA').selectedOptions[0].text + ' but not ' + $('lsB').selectedOptions[0].text, r); }).catch(function (x) { busy(b, false); toast(x.message, true); }); };
+        });
+    }
+  });
+})();

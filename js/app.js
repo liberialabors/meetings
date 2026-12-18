@@ -1,7 +1,7 @@
 /* LivingSeed Meetings — app (phase 1: single login, team, roles, centers) */
 (function () {
   'use strict';
-  var APP_VERSION = '1.0.0';
+  var APP_VERSION = '2.1.0';
   var CFG = window.LS_CONFIG || {};
   var API_URL = String(CFG.API_URL || '').trim();
   var SESSION_KEY = 'ls_session', LASTWAY_KEY = 'ls_lastWay';
@@ -31,22 +31,42 @@
     plus: P('<path d="M12 5v14M5 12h14"/>'),
     phone: P('<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18h2"/>'),
     google: '<svg viewBox="0 0 24 24"><path fill="#4285F4" d="M22.6 12.3c0-.8-.1-1.5-.2-2.3H12v4.3h5.9a5 5 0 0 1-2.2 3.3v2.7h3.6c2.1-1.9 3.3-4.8 3.3-8z"/><path fill="#34A853" d="M12 23c3 0 5.5-1 7.3-2.7l-3.6-2.7c-1 .7-2.2 1.1-3.7 1.1-2.9 0-5.3-1.9-6.2-4.5H2.1v2.8A11 11 0 0 0 12 23z"/><path fill="#FBBC05" d="M5.8 14.2a6.6 6.6 0 0 1 0-4.3V7.1H2.1a11 11 0 0 0 0 9.9z"/><path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.6l3.2-3.2A11 11 0 0 0 2.1 7.1l3.7 2.8C6.7 7.3 9.1 5.4 12 5.4z"/></svg>',
-    lock: P('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>')
+    lock: P('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
+    share: P('<path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="M12 3v12M7 8l5-5 5 5"/>'),
+    search: P('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'),
+    chart: P('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
+    upload: P('<path d="M12 15V3M7 8l5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>'),
+    merge: P('<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.5 6h2a4 4 0 0 1 4 4v0M8.5 18h2a4 4 0 0 0 4-4"/>'),
+    download: P('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>'),
+    check: P('<path d="M5 12.5 10 17 19 7"/>'),
+    user: P('<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>')
   };
 
   /* ---------------- helpers ---------------- */
   function toast(msg, err) { var t = $('toast'); t.textContent = msg; t.className = 'show' + (err ? ' err' : ''); clearTimeout(t._h); t._h = setTimeout(function () { t.className = ''; }, 3200); }
+  var inflight = 0, progTimer = null;
+  function progress(d) {
+    inflight = Math.max(0, inflight + d);
+    var bar = $('prog'); if (!bar) return;
+    clearTimeout(progTimer);
+    if (inflight > 0) progTimer = setTimeout(function () { bar.className = 'on'; }, 120);
+    else { bar.className = 'done'; progTimer = setTimeout(function () { bar.className = ''; }, 350); }
+  }
   function api(fn) {
     var args = Array.prototype.slice.call(arguments, 1);
+    var quiet = S.quietCall; S.quietCall = false;
+    if (!quiet) progress(1);
+    var finish = function (x) { if (!quiet) progress(-1); return x; };
     var token = S.session && S.session.token;
     var ctl = window.AbortController ? new AbortController() : null;
     var timer = ctl ? setTimeout(function () { ctl.abort(); }, 45000) : null;
     return fetch(API_URL, { method: 'POST', redirect: 'follow', signal: ctl ? ctl.signal : undefined,
       headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args, token: token }) })
-      .catch(function () { var e = new Error('No connection. Check your internet and try again.'); e.code = 'NETWORK'; throw e; })
-      .then(function (r) { return r.json().catch(function () { var e = new Error('The server gave an unexpected reply. Check the API URL in config.js.'); e.code = 'NETWORK'; throw e; }); })
+      .catch(function () { finish(); var e = new Error('No connection. Check your internet and try again.'); e.code = 'NETWORK'; throw e; })
+      .then(function (r) { return r.json().catch(function () { var e = new Error('The server gave an unexpected reply. Check the API URL in config.js.'); e.code = 'NETWORK'; finish(); throw e; }); })
       .then(function (j) {
         if (timer) clearTimeout(timer);
+        finish();
         if (!j.ok) {
           var e = new Error(j.error || 'Something went wrong.'); e.code = j.code;
           if (j.code === 'AUTH' && token && fn !== 'signInPin' && fn !== 'signInGoogle') { signOut(j.error); }
@@ -62,10 +82,15 @@
   function canAddUsers() { return has('users.top') || has('users.add') || has('users.center'); }
   function phoneForWa(p) { p = String(p || ''); if (/^0\d{9}$/.test(p)) return '231' + p.slice(1); return p.replace(/\D/g, ''); }
   function appUrl() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
-  function busy(btn, on, label) { if (!btn) return; btn.disabled = on; if (on) { btn._l = btn.innerHTML; btn.innerHTML = label || 'Saving…'; } else if (btn._l) btn.innerHTML = btn._l; }
+  function busy(btn, on, label) {
+    if (!btn) return;
+    btn.disabled = on;
+    if (on) { if (!btn._busy) btn._l = btn.innerHTML; btn._busy = 1; btn.innerHTML = '<span class="spin"></span>' + esc(label || 'Saving…'); }
+    else { btn._busy = 0; if (btn._l != null) btn.innerHTML = btn._l; }
+  }
   var ACTIONS = { SIGN_IN: 'Signed in', PIN_SET: 'Chose a PIN', PIN_CHANGE: 'Changed PIN', PIN_RESET: 'Reset a PIN', LOCKED: 'Locked (wrong PINs)',
     USER_ADD: 'Added a person', USER_EDIT: 'Changed a person', USER_ON: 'Switched a person on', USER_OFF: 'Switched a person off',
-    ROLE_ADD: 'Created a role', ROLE_EDIT: 'Changed a role', ROLE_DELETE: 'Deleted a role', CENTER_ADD: 'Added a center',
+    ROLE_ADD: 'Created a role', ROLE_EDIT: 'Changed a role', ROLE_DELETE: 'Deleted a role', SHARE_INFO: 'Shared sign-in details', CODE_NEW: 'Gave a new setup code', CENTER_ADD: 'Added a center',
     CENTER_EDIT: 'Changed a center', CENTER_ON: 'Switched a center on', CENTER_OFF: 'Switched a center off', SETUP: 'Setup', SIGN_OUT_ALL: 'Signed out on all phones' };
   var SCOPES = { national: 'Nationwide', center: 'Own center(s)', either: 'Nationwide or chosen centers' };
 
@@ -75,6 +100,12 @@
       $('app').innerHTML = '<div class="signin"><img class="logo" src="img/logo.webp" alt=""><h1>Almost ready</h1><div class="panel"><p>Paste the Apps Script web app URL into <b>config.js</b> on GitHub, then open this page again.</p></div></div>';
       return;
     }
+    var q = new URLSearchParams(location.search);
+    var next = q.get('next') || '';
+    // Only a page on this same site, e.g. /outreach-tracker/ (never another site).
+    if (/^\/[A-Za-z0-9._~\-\/]*$/.test(next) && next.indexOf('//') < 0) S.next = next;
+    if (q.get('msg')) S.si = { step: 'choose', msg: q.get('msg').slice(0, 200) };
+    if (q.has('next') || q.has('msg')) history.replaceState(null, '', location.pathname + location.hash);
     S.session = loadSession();
     if (S.session && S.session.token) loadBoot(); else showSignIn();
     window.addEventListener('hashchange', route);
@@ -83,7 +114,17 @@
 
   function loadBoot() {
     return api('bootstrap').then(function (b) {
-      S.boot = b; route();
+      S.boot = b;
+      var next = S.next; S.next = '';
+      // Back to the Outreach Tracker after signing in, or straight there for "Outreach only" people.
+      if (b.me.outreach && b.me.outreachUrl && (next || (S.justSignedIn && !b.perms.length))) {
+        S.justSignedIn = false;
+        location.href = next || b.me.outreachUrl;
+        $('app').innerHTML = '<div class="signin"><img class="logo" src="img/logo.webp" alt=""><h1>LivingSeed</h1><p class="tag"><span class="spin"></span> Opening the Outreach Tracker…</p></div>';
+        return;
+      }
+      S.justSignedIn = false;
+      route();
     }).catch(function (e) {
       if (e.code === 'AUTH') return;
       $('app').innerHTML = '<div class="signin"><img class="logo" src="img/logo.webp" alt=""><h1>LivingSeed</h1><div class="panel"><p class="err">' + esc(e.message) + '</p><button class="btn wide" style="margin-top:14px" data-act="retry">Try again</button><button class="linkbtn" data-act="signOut">Sign out</button></div></div>';
@@ -171,7 +212,7 @@
     busy(btn, true, 'Signing in…');
     return promise.then(function (r) {
       S.session = { token: r.token, method: r.method, notMine: !!notMine };
-      saveSession(); sset(LASTWAY_KEY, way);
+      saveSession(); sset(LASTWAY_KEY, way); S.justSignedIn = true;
       S.si = { step: 'choose' };
       location.hash = '#/home';
       return loadBoot();
@@ -217,6 +258,7 @@
   /* ---------------- shell + routing ---------------- */
   function navItems() {
     var c = S.boot.can, out = [{ r: 'home', l: 'Home', i: I.home }];
+    if (window.LS.navExtra) out = out.concat(window.LS.navExtra(S.boot));
     if (c.team) out.push({ r: 'team', l: 'Team', i: I.team });
     out.push({ r: 'centers', l: 'Centers', i: I.centers });
     if (c.roles) out.push({ r: 'roles', l: 'Roles', i: I.roles });
@@ -230,22 +272,26 @@
     if (!S.boot) return;
     var r = (location.hash.replace(/^#\/?/, '') || 'home').split('/')[0];
     var items = navItems();
-    if (!items.some(function (x) { return x.r === r; })) r = 'home';
+    if (!items.some(function (x) { return x.r === r; }) && window.LS.hiddenRoutes.indexOf(r) < 0) r = 'home';
     var me = S.boot.me;
-    var bottom = items.filter(function (x) { return ['home', 'team', 'centers', 'account'].indexOf(x.r) >= 0; });
+    var bottomKeys = items.some(function (x) { return x.r === 'meetings'; }) ? ['home', 'meetings', 'people', 'team', 'account'] : ['home', 'team', 'centers', 'account'];
+    var bottom = items.filter(function (x) { return bottomKeys.indexOf(x.r) >= 0; }).slice(0, 5);
     $('app').innerHTML =
       '<div class="shell"><aside class="side"><div class="brand"><img src="img/logo.webp" alt=""><div><b>' + esc(S.boot.orgName) + '</b><div style="font-size:12px;opacity:.7">Meetings</div></div></div>' +
       items.map(function (x) { return '<a href="#/' + x.r + '" class="' + (x.r === r ? 'on' : '') + '">' + x.i + x.l + '</a>'; }).join('') +
+      (me.outreach && me.outreachUrl ? '<a href="' + esc(me.outreachUrl) + '">' + I.outreach + 'Outreach Tracker</a>' : '') +
       '<div class="foot">App ' + APP_VERSION + ' · Server ' + esc(S.boot.version) + '</div></aside>' +
       '<div class="main"><header class="top"><div class="row">' +
       (r === 'home' ? '<img class="logo" src="img/logo.webp" alt="">' : '<a class="back" href="#/home" aria-label="Home">' + I.back + '</a>') +
-      '<div><h1>' + esc(r === 'home' ? S.boot.orgName : TITLES[r]) + '</h1><p>' + esc(me.roleName) + (me.centerNames.length ? ' · ' + esc(me.centerNames.join(', ')) : '') + '</p></div>' +
+      '<div style="min-width:0"><h1 id="topTitle">' + esc(r === 'home' ? S.boot.orgName : (TITLES[r] || '')) + '</h1><p>' + esc(me.roleName) + (me.centerNames.length ? ' · ' + esc(me.centerNames.join(', ')) : '') + '</p></div>' +
       '<a class="chip-me" href="#/account">' + esc(me.name) + '</a></div></header>' +
-      '<div class="wrap" id="view"><div class="hint">Loading…</div></div></div></div>' +
+      '<div class="wrap" id="view"><div class="hint"><span class="spin dark"></span> Loading…</div></div></div></div>' +
       '<nav class="bottom">' + bottom.map(function (x) { return '<a href="#/' + x.r + '" class="' + (x.r === r ? 'on' : '') + '">' + x.i + x.l + '</a>'; }).join('') + '</nav>';
     S.route = r;
     $('toast').className = '';
-    ({ home: viewHome, team: viewTeam, centers: viewCenters, roles: viewRoles, activity: viewActivity, account: viewAccount })[r]();
+    var base = { home: viewHome, team: viewTeam, centers: viewCenters, roles: viewRoles, activity: viewActivity, account: viewAccount };
+    var parts = (location.hash.replace(/^#\/?/, '') || 'home').split('/');
+    (base[r] || window.LS.views[r] || viewHome).apply(null, parts.slice(1));
     window.scrollTo(0, 0);
   }
 
@@ -258,8 +304,8 @@
     var tile = function (href, icon, title, sub, soon) {
       return '<' + (soon ? 'div' : 'a href="' + href + '"') + ' class="tile' + (soon ? ' soon' : '') + '"><span class="ic">' + icon + '</span><b>' + title + '</b><span>' + sub + '</span></' + (soon ? 'div' : 'a') + '>';
     };
-    var tiles = [tile('', I.meetings, 'Meetings', 'MLR, SAYCO and other meetings · coming in phase 3', true)];
-    if (me.outreach) tiles.push(tile('', I.outreach, 'Outreach Tracker', 'You are ' + esc(me.outreach) + ' · joins this sign-in in phase 2', true));
+    var tiles = window.LS.homeTiles ? window.LS.homeTiles(b, tile) : [];
+    if (me.outreach && me.outreachUrl) tiles.push(tile(esc(me.outreachUrl), I.outreach, 'Outreach Tracker', me.outreach === 'Admin' ? 'You are an Admin there' : 'Programs, centers, children', false));
     if (c.team) tiles.push(tile('#/team', I.team, 'Team', canAddUsers() ? 'Add people, roles, PINs' : 'See the team'));
     tiles.push(tile('#/centers', I.centers, 'Centers', c.manageCenters ? 'The list of centers' : (me.national ? 'All centers' : 'Your center')));
     if (c.roles) tiles.push(tile('#/roles', I.roles, 'Roles', 'Create roles, tick permissions'));
@@ -308,9 +354,10 @@
       $('tlist').innerHTML = list.length ? list.map(function (u) {
         var st = u.status !== 'active' ? '<span class="pill r">Switched off</span>' : u.locked ? '<span class="pill r">Locked</span>' :
           u.pendingSetup ? '<span class="pill a">Waiting for first sign-in</span>' : u.hasPin ? '<span class="pill g">PIN set</span>' : u.email ? '<span class="pill b">Google</span>' : '<span class="pill a">No sign-in yet</span>';
-        return '<button class="item' + (u.status !== 'active' ? ' off' : '') + '" data-act="openUser" data-id="' + esc(u.id) + '"><div class="av">' + esc(initials(u.name)) + '</div>' +
+        return '<div class="row-item"><button class="item' + (u.status !== 'active' ? ' off' : '') + '" data-act="openUser" data-id="' + esc(u.id) + '"><div class="av">' + esc(initials(u.name)) + '</div>' +
           '<div class="t"><div class="n">' + esc(u.name) + (u.isMe ? ' <span class="pill">You</span>' : '') + '</div><div class="m">' + esc(u.roleName) +
-          (u.centers.length ? ' · ' + esc(u.centers.map(centerName).join(', ')) : ' · Nationwide') + '</div></div>' + st + '</button>';
+          (u.centers.length ? ' · ' + esc(u.centers.map(centerName).join(', ')) : ' · Nationwide') + '</div><div style="margin-top:4px">' + st + '</div></div></button>' +
+          (u.canEdit && u.status === 'active' ? '<button class="share-btn" data-act="shareUser" data-id="' + esc(u.id) + '" aria-label="Send sign-in details to ' + esc(u.name) + '">' + I.share + '<span>Send</span></button>' : '') + '</div>';
       }).join('') : '<div class="hint">No one matches.</div>';
     };
     ['tq', 'trole', 'toff'].forEach(function (id) { $(id).addEventListener(id === 'tq' ? 'input' : 'change', draw); });
@@ -324,7 +371,8 @@
     if (!giveRoles.length) return toast('You cannot add people.', true);
     var st = { roleId: u ? u.roleId : (giveRoles.filter(function (r) { return r.id === 'REGISTRAR'; })[0] || giveRoles[giveRoles.length - 1]).id,
       centers: u ? u.centers.slice() : (S.boot.me.national ? [] : S.boot.me.centers.slice(0, 1)),
-      extra: u ? u.extra.slice() : [], removed: u ? u.removed.slice() : [] };
+      extra: u ? u.extra.slice() : [], removed: u ? u.removed.slice() : [], outreach: !!(u && u.outreach) };
+    var NAT_TOP = ['SUPER_ADMIN', 'NATIONAL_COORDINATOR', 'ADMIN'];
     var centersAvail = S.cache.centers.filter(function (c) { return c.status === 'active' && (S.boot.me.national || S.boot.me.centers.indexOf(c.id) >= 0); });
 
     var body = function () {
@@ -338,9 +386,13 @@
         '<p class="help">' + esc(SCOPES[role.scope] || '') + '</p>' +
         (showCenters ? '<label class="l">Center' + (S.boot.me.national ? 's' : '') + (role.scope === 'either' ? ' <span class="sub">(leave empty for nationwide)</span>' : '') + '</label><div class="chips" id="uCenters">' +
           (centersAvail.length ? centersAvail.map(function (c) { return '<button type="button" class="ch' + (st.centers.indexOf(c.id) >= 0 ? ' on' : '') + '" data-act="toggleCenter" data-id="' + esc(c.id) + '">' + esc(c.name) + '</button>'; }).join('') : '<p class="sub">No centers yet. Add them under Centers first.</p>') + '</div>' : '') +
+        (NAT_TOP.indexOf(st.roleId) >= 0 ? '<p class="help" style="margin-top:14px">' + I.outreach + ' This role is an Admin in the Outreach Tracker automatically.</p>'
+          : st.roleId === 'OUTREACH_ONLY' ? '<p class="help" style="margin-top:14px">' + I.outreach + ' Opens the Outreach Tracker only. An Outreach Admin gives their center there.</p>'
+          : '<label class="notmine" style="margin-top:14px"><input type="checkbox" id="uOutreach"' + (st.outreach ? ' checked' : '') + '><span>Can open the Outreach Tracker<small class="sub" style="display:block;font-size:12.5px">An Outreach Admin then gives their role and center there</small></span></label>') +
         '<details class="more"' + (st.extra.length || st.removed.length ? ' open' : '') + '><summary>Adjust permissions for this person' + (st.extra.length || st.removed.length ? ' (' + (st.extra.length + st.removed.length) + ' changed)' : '') + '</summary>' +
         '<p class="help" style="margin:6px 0">Start from the role. Give extra permissions, or take some away, for this person only.</p>' + permTweaks(role) + '</details>' +
         (u ? '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px">' +
+          (u.status === 'active' ? '<button class="btn" data-act="shareUser" data-id="' + esc(u.id) + '">' + I.share + 'Send sign-in details</button>' : '') +
           (has('users.reset') && u.phone ? '<button class="btn soft" data-act="resetPin" data-id="' + esc(u.id) + '">' + I.lock + 'New setup code</button>' : '') +
           (has('users.reset') ? '<button class="btn ' + (u.status === 'active' ? 'danger' : 'soft') + '" data-act="toggleUser" data-id="' + esc(u.id) + '">' + (u.status === 'active' ? 'Switch off' : 'Switch on') + '</button>' : '') + '</div>' : '');
     };
@@ -365,7 +417,7 @@
         }).join('');
       }).join('');
     };
-    var keepInputs = function () { return { name: $('uName').value, phone: $('uPhone').value, email: $('uEmail').value }; };
+    var keepInputs = function () { if ($('uOutreach')) st.outreach = $('uOutreach').checked; return { name: $('uName').value, phone: $('uPhone').value, email: $('uEmail').value }; };
     var redraw = function () {
       var v = keepInputs(); var open = $('sheetBox').querySelector('details.more').open;
       $('sheetBody').innerHTML = body();
@@ -394,12 +446,12 @@
       if (v.name.trim().length < 2) return toast('Enter the name.', true);
       if (!v.phone.trim() && !v.email.trim()) return toast('Give a phone number or a Google email.', true);
       busy(btn, true);
-      api('userSave', { id: u ? u.id : '', name: v.name, phone: v.phone, email: v.email, roleId: st.roleId, centers: st.centers, extra: st.extra, removed: st.removed })
+      api('userSave', { id: u ? u.id : '', name: v.name, phone: v.phone, email: v.email, roleId: st.roleId, centers: st.centers, extra: st.extra, removed: st.removed, outreach: st.roleId === 'OUTREACH_ONLY' || st.outreach })
         .then(function (r) {
           closeSheet(); toast(u ? 'Saved' : 'Added');
           return loadAll(['users']).then(function () {
             if (S.route === 'team') renderTeam();
-            if (r.setupCode) showCode(v.name, v.phone, r.setupCode, r.setupDays);
+            if (r.setupCode || (!u && v.email.trim())) showShare({ name: v.name, phone: r.setupCode ? v.phone : '', email: v.email.trim(), setupCode: r.setupCode || '', setupDays: r.setupDays, hasPin: false });
           });
         }).catch(function (e) { busy(btn, false); toast(e.message, true); });
     };
@@ -413,13 +465,31 @@
       '<button class="btn ghost" data-act="closeSheet">Close</button>');
   }
 
-  function showCode(name, phone, code, days) {
-    var first = String(name).trim().split(' ')[0];
-    var text = 'LivingSeed sign-in\nHello ' + first + ', open ' + appUrl() + '\nChoose "With my phone number", then "No, first time".\nPhone: ' + phone + '\nSetup code: ' + code + '\n(The code works once, for ' + days + ' days. Then choose your own 6-digit PIN.)';
-    openSheet('Send the setup code', '<p class="sub" style="margin-top:12px">Send this to <b>' + esc(name) + '</b>. They use it once to choose their PIN.</p>' +
-      '<div class="code">' + esc(code) + '</div><p class="help">Valid for ' + days + ' days. Shown only now: if it is lost, give a new setup code.</p>' +
-      '<textarea id="codeMsg" rows="6" style="margin-top:12px;font-size:14px">' + esc(text) + '</textarea>',
-      '<button class="btn ghost" data-act="copyCode">Copy</button><a class="btn" style="flex:1" target="_blank" rel="noopener" href="https://wa.me/' + esc(phoneForWa(phone)) + '?text=' + encodeURIComponent(text) + '">WhatsApp</a><button class="btn soft" data-act="closeSheet">Done</button>');
+  function showCode(name, phone, code, days) { showShare({ name: name, phone: phone, email: '', setupCode: code, setupDays: days, hasPin: false }); }
+
+  /** The message a person needs to sign in, for WhatsApp, SMS, email or copying. Works any time, not only the first. */
+  function showShare(info) {
+    var first = String(info.name).trim().split(' ')[0];
+    var lines = ['LivingSeed sign-in', 'Hello ' + first + ', open ' + appUrl()];
+    if (info.setupCode) {
+      lines.push('Choose "With my phone number", then "No, first time".', 'Phone: ' + info.phone, 'Setup code: ' + info.setupCode,
+        '(The code works once, for ' + info.setupDays + ' day' + (info.setupDays === 1 ? '' : 's') + '. Then choose your own 6-digit PIN.)');
+    } else if (info.phone && info.hasPin) {
+      lines.push('Choose "With my phone number", then "Yes", and enter your 6-digit PIN.', 'Phone: ' + info.phone, 'Forgot your PIN? Ask me for a new setup code.');
+    }
+    if (info.email) lines.push((info.setupCode || info.hasPin ? 'Or c' : 'C') + 'hoose "With my Google email" and use ' + info.email + '.');
+    var text = lines.join('\n');
+    var wa = info.phone ? 'https://wa.me/' + phoneForWa(info.phone) + '?text=' + encodeURIComponent(text) : '';
+    var sms = info.phone ? 'sms:' + info.phone + '?body=' + encodeURIComponent(text) : '';
+    var mail = info.email ? 'mailto:' + info.email + '?subject=' + encodeURIComponent('Your LivingSeed sign-in') + '&body=' + encodeURIComponent(text) : '';
+    openSheet('Send sign-in details', '<p class="sub" style="margin-top:12px">For <b>' + esc(info.name) + '</b>. You can send this again at any time.</p>' +
+      (info.setupCode ? '<div class="code">' + esc(info.setupCode) + '</div><p class="help">Setup code, valid ' + info.setupDays + ' more day' + (info.setupDays === 1 ? '' : 's') + '. It stops working once they choose their PIN.</p>'
+        : info.hasPin ? '<p class="state ok" style="margin-top:12px">They have already chosen a PIN, so no code is needed. If they forgot it, use <b>New setup code</b> on their page.</p>' : '') +
+      '<textarea id="codeMsg" rows="7" style="margin-top:12px;font-size:14px">' + esc(text) + '</textarea>' +
+      '<div class="share-row">' + (wa ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(wa) + '">WhatsApp</a>' : '') +
+      (sms ? '<a class="btn soft" href="' + esc(sms) + '">SMS</a>' : '') + (mail ? '<a class="btn soft" href="' + esc(mail) + '">Email</a>' : '') +
+      '<button class="btn ghost" data-act="copyCode">Copy</button></div>',
+      '<button class="btn soft" data-act="closeSheet">Done</button>');
   }
 
   /* ---------------- roles ---------------- */
@@ -528,7 +598,7 @@
       (me.email ? '<p class="sub" style="margin-top:6px">Google: ' + esc(me.email) + '</p>' : '') +
       (me.phone ? '<p class="sub" style="margin-top:4px">Phone: ' + esc(me.phone) + (me.hasPin ? ' · PIN set' : ' · no PIN yet') + '</p>' : '') +
       '<p class="sub" style="margin-top:4px">Signed in on this phone with ' + (S.session.method === 'google' ? 'Google' : 'phone + PIN') + (S.session.notMine ? ' (not my phone)' : '') + '.</p>' +
-      (me.outreach ? '<p class="sub" style="margin-top:4px">Outreach Tracker: ' + esc(me.outreach) + '</p>' : '') + '</div>' +
+      (me.outreach ? '<p class="sub" style="margin-top:4px">Outreach Tracker: ' + (me.outreach === 'Admin' ? 'Admin' : 'can open it') + (me.outreachUrl ? ' · <a href="' + esc(me.outreachUrl) + '">Open</a>' : '') + '</p>' : '') + '</div>' +
       (me.phone ? '<div class="card" style="margin-top:12px"><p><b>' + (me.hasPin ? 'Change your PIN' : 'Choose a PIN') + '</b></p>' +
         (me.hasPin ? '<label class="l" for="pOld">Current PIN</label><input id="pOld" class="pinbox" type="password" inputmode="numeric" maxlength="6">' : '') +
         '<label class="l" for="pNew">New PIN (6 digits)</label><input id="pNew" class="pinbox" type="password" inputmode="numeric" maxlength="6">' +
@@ -562,13 +632,17 @@
         if (!confirm('Sign out on all phones, including this one?')) return;
         return api('signOutAll').then(function () { signOut('Signed out on all phones.'); }).catch(function (x) { toast(x.message, true); });
       case 'addUser': return openUser(null);
+      case 'shareUser':
+        busy(el, true, 'Getting…');
+        return api('userShareInfo', el.dataset.id).then(function (info) { busy(el, false); showShare(info); loadAll(['users']).then(function () { if (S.route === 'team' && !$('sheet').classList.contains('show')) renderTeam(); }); })
+          .catch(function (x) { busy(el, false); toast(x.message, true); });
       case 'openUser': return openUser(el.dataset.id);
       case 'resetPin':
         if (!confirm('Give a new setup code? Their current PIN stops working.')) return;
         busy(el, true, 'Working…');
         return api('userResetPin', el.dataset.id).then(function (r) {
           var u = S.cache.users.filter(function (x) { return x.id === el.dataset.id; })[0];
-          showCode(u.name, u.phone, r.setupCode, r.setupDays); loadAll(['users']).then(function () { if (S.route === 'team') renderTeam(); });
+          busy(el, false); showCode(u.name, u.phone, r.setupCode, r.setupDays); loadAll(['users']).then(function () { if (S.route === 'team') renderTeam(); });
         }).catch(function (x) { busy(el, false); toast(x.message, true); });
       case 'toggleUser': {
         var u = S.cache.users.filter(function (x) { return x.id === el.dataset.id; })[0];
@@ -611,5 +685,12 @@
     }
   });
 
-  start();
+  /* ---------------- shared with meetings.js ---------------- */
+  window.LS = {
+    S: S, api: api, esc: esc, initials: initials, toast: toast, busy: busy, setView: setView, failView: failView,
+    openSheet: openSheet, closeSheet: closeSheet, I: I, has: has, loadAll: loadAll, centerName: centerName,
+    route: route, sget: sget, sset: sset, phoneForWa: phoneForWa, appUrl: appUrl, progress: progress,
+    views: {}, hiddenRoutes: [], homeTiles: null, navExtra: null, titles: TITLES, actions: ACTIONS
+  };
+  setTimeout(start, 0);
 })();
