@@ -13,6 +13,7 @@
 <meta name="apple-mobile-web-app-title" content="LivingSeed">
 <link rel="stylesheet" href="css/app.css">
 <script src="config.js"></script>
+<script>window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.__installPrompt = e; if (window.LS && window.LS.onInstallable) window.LS.onInstallable(); });</script>
 </head>
 <body>
 <div id="app"><div class="signin"><img class="logo" src="img/logo.webp" alt="LivingSeed"><h1>LivingSeed</h1><p class="tag">Loading…</p></div></div>

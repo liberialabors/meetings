@@ -1,7 +1,7 @@
 /* LivingSeed Meetings — app (phase 1: single login, team, roles, centers) */
 (function () {
   'use strict';
-  var APP_VERSION = '2.2.0';
+  var APP_VERSION = '2.3.0';
   var CFG = window.LS_CONFIG || {};
   var API_URL = String(CFG.API_URL || '').trim();
   var SESSION_KEY = 'ls_session', LASTWAY_KEY = 'ls_lastWay';
@@ -184,7 +184,7 @@
         '<button class="btn wide" style="margin-top:14px" data-act="doNewPin">Save PIN and sign in</button>' + notMine +
         '<button class="linkbtn" data-act="backCode">Back</button>';
     }
-    $('app').innerHTML = frame(h);
+    $('app').innerHTML = frame(h + (['choose', 'phone', 'google'].indexOf(si.step) >= 0 ? '<div id="installBox" style="margin-top:14px">' + installHTML(true) + '</div>' : ''));
     var f = $('siPin') || $('siCode') || $('siNew1') || $('siPhone');
     if (f) setTimeout(function () { f.focus(); }, 60);
     if (si.step === 'google') setupGoogle();
@@ -315,8 +315,28 @@
     tiles.push(tile('#/account', I.account, 'Account', 'PIN, sign out'));
     setView('<div class="card hello"><div class="av">' + esc(initials(me.name)) + '</div><div style="min-width:0"><h2>Hello, ' + esc(me.name.split(' ')[0]) + '</h2>' +
       '<p class="sub">' + esc(me.roleName) + ' · ' + (me.national ? 'Nationwide' : esc(me.centerNames.join(', '))) + '</p></div></div>' +
+      '<div id="installBox">' + installHTML(false) + '</div>' +
       '<div class="grid">' + tiles.join('') + '</div>');
   }
+
+  /* ---------------- install the app ---------------- */
+  var INSTALL_HIDE = 'ls_install_hide';
+  function installed() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true; }
+  function isIos() { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+  /** A card suggesting to install LivingSeed: the phone's own Install button where it offers one, otherwise the steps. */
+  function installHTML(small) {
+    if (installed()) return '';
+    if (!small && Number(sget(INSTALL_HIDE) || 0) > Date.now()) return '';
+    var can = !!window.__installPrompt, ios = isIos();
+    var how = can ? 'One tap: it opens from your home screen like any app, full screen, and works on a weak network.'
+      : ios ? 'In Safari, tap Share <b>⎋</b> at the bottom, then <b>Add to Home Screen</b>.'
+        : 'In Chrome, tap the menu <b>⋮</b>, then <b>Install app</b> or <b>Add to Home screen</b>.';
+    return '<div class="card install' + (small ? ' small' : '') + '"><img src="icons/icon-192.png" alt="" width="46" height="46"><div style="flex:1;min-width:0"><b>Install LivingSeed</b>' +
+      '<p class="sub">' + how + ' Meetings and the Outreach Tracker are in this one app.</p></div>' +
+      '<div class="inst-acts">' + (can ? '<button class="btn" data-act="install">Install</button>' : '') + (small ? '' : '<button class="linkbtn" data-act="installLater">Later</button>') + '</div></div>';
+  }
+  function redrawInstall() { var b = $('installBox'); if (b) b.innerHTML = installHTML(!S.boot); }
+
 
   /* ---------------- data loaders ---------------- */
   function loadAll(keys) {
@@ -627,6 +647,12 @@
     if (S.sheetHandler && S.sheetHandler(act, el)) return;
     switch (act) {
       case 'closeSheet': return closeSheet();
+      case 'install': {
+        var ev = window.__installPrompt; if (!ev) return;
+        window.__installPrompt = null; ev.prompt();
+        return ev.userChoice.then(function (c) { if (c && c.outcome === 'accepted') toast('Installing LivingSeed…'); redrawInstall(); });
+      }
+      case 'installLater': sset(INSTALL_HIDE, String(Date.now() + 14 * 86400000)); return redrawInstall();
       case 'retry': return loadBoot();
       case 'reroute': return route();
       case 'signOut': return signOut();
@@ -692,7 +718,9 @@
     S: S, api: api, esc: esc, initials: initials, toast: toast, busy: busy, setView: setView, failView: failView,
     openSheet: openSheet, closeSheet: closeSheet, I: I, has: has, loadAll: loadAll, centerName: centerName,
     route: route, sget: sget, sset: sset, phoneForWa: phoneForWa, appUrl: appUrl, progress: progress,
-    views: {}, hiddenRoutes: [], homeTiles: null, navExtra: null, titles: TITLES, actions: ACTIONS
+    views: {}, hiddenRoutes: [], homeTiles: null, navExtra: null, titles: TITLES, actions: ACTIONS,
+    onInstallable: function () { redrawInstall(); }
   };
+  window.addEventListener('appinstalled', function () { window.__installPrompt = null; redrawInstall(); });
   setTimeout(start, 0);
 })();

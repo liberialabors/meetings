@@ -247,12 +247,25 @@
       '<label class="l">Centers</label><div class="chips" id="mCenters">' + (allC.length ? allC.map(function (c) { return '<button type="button" class="ch' + (st.centers.indexOf(c.id) >= 0 ? ' on' : '') + '" data-act="chip" data-v="' + esc(c.id) + '">' + esc(c.name) + '</button>'; }).join('') : '<span class="sub">Add centers first (Centers screen).</span>') + '</div>' +
       '<label class="check" style="margin-top:12px"><input type="checkbox" id="mDec"' + (m && m.decisionsOn ? ' checked' : '') + '><span>Record decisions at this meeting<small>Center Leaders and Assistants record them. Registrars never see them.</small></span></label>' +
       (!m && ms.length ? '<label class="l" for="mCopy">Copy extra questions from</label><select id="mCopy"><option value="">— None —</option>' + ms.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.short) + '</option>'; }).join('') + '</select>' : '') +
-      '<p class="l" style="margin-top:18px">Extra questions for this meeting</p><div id="qList"></div><button type="button" class="btn soft" style="margin-top:10px" data-act="qAdd">' + I.plus + 'Add question</button>';
+      '<p class="l" style="margin-top:18px">Extra questions for this meeting</p><div id="qList"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button type="button" class="btn soft" data-act="qAdd">' + I.plus + 'Add question</button>' +
+      '<button type="button" class="btn ghost" data-act="qForm">Copy from a Google Form</button></div>';
     L.openSheet(m ? 'Edit ' + m.short : 'New meeting', body, '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="mSave">' + (m ? 'Save' : 'Create meeting') + '</button>');
     drawQs();
     S.sheetHandler = function (act, el) {
       if (act === 'qAdd') { st.questions = readQs(); st.questions.push({ label: '', type: 'text', options: '', required: false }); drawQs(); return true; }
       if (act === 'qDel') { st.questions = readQs(); st.questions.splice(Number(el.dataset.i), 1); drawQs(); return true; }
+      if (act === 'qForm') {
+        var link = prompt('Paste the Google Form link (e.g. the MLR 2026 form). Its meeting questions are copied; name, phones, church, center and so on are always asked anyway.');
+        if (!link) return true;
+        busy(el, true, 'Reading the form…');
+        api('formQuestions', link.trim()).then(function (r) {
+          busy(el, false);
+          st.questions = readQs().filter(function (q) { return String(q.label).trim(); }).concat(r.questions.map(function (q) { return { label: q.label, type: q.type, options: q.options.join('\n'), required: q.required }; }));
+          if ($('mCopy')) { $('mCopy').value = ''; $('qList').style.opacity = 1; }
+          drawQs(); toast(r.questions.length + ' question' + (r.questions.length === 1 ? '' : 's') + ' copied from “' + r.title + '”');
+        }).catch(function (e) { busy(el, false); toast(e.message, true); });
+        return true;
+      }
       if (act === 'newSeries') {
         var n = prompt('Name of the new series (e.g. SAYCO, Revival Crusade):'); if (!n) return true;
         api('seriesSave', { name: n, short: n }).then(function (r) { M.series = null; return loadBasics().then(function () { var sel = $('mSeries'); sel.innerHTML = M.series.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === r.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join(''); toast('Series added'); }); }).catch(function (e) { toast(e.message, true); });

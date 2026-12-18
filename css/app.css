@@ -195,3 +195,10 @@ details.more summary::-webkit-details-marker{display:none}
 .ring svg{width:46px;height:46px;stroke-width:3}
 .qrow .btn.danger{padding:10px}
 @media(min-width:900px){.searchbox{top:84px}}
+
+/* 2.3: install the app */
+.install{display:flex;gap:12px;align-items:center;margin-bottom:14px;border:1.5px solid var(--leaf)}
+.install img{border-radius:12px;flex:none}
+.install .sub{font-size:13px;margin-top:2px}
+.install .inst-acts{display:flex;flex-direction:column;align-items:center;gap:2px}
+.install.small{box-shadow:none;background:#f3f8f2;margin:0;padding:12px}
