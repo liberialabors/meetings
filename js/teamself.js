@@ -1,0 +1,137 @@
+/* LivingSeed Meetings 2.2 — the team for a meeting, and the self-registration link (sign-in side) */
+(function () {
+  'use strict';
+  var L = window.LS, S = L.S, api = L.api, esc = L.esc, I = L.I, has = L.has, toast = L.toast, busy = L.busy;
+  var $ = function (id) { return document.getElementById(id); };
+  var T = {};   // state for this file
+  L.titles.pending = 'Waiting to confirm';
+  [['ASSIGN', 'Chose the team for a meeting'], ['SELFREG_ON', 'Opened the self-registration link'], ['SELFREG_OFF', 'Closed the self-registration link'],
+    ['SELFREG_ACCEPT', 'Confirmed a self-registration'], ['SELFREG_REJECT', 'Turned down a self-registration']].forEach(function (x) { L.actions[x[0]] = x[1]; });
+
+  function regUrl(m, key) { return L.appUrl() + 'register.html?m=' + encodeURIComponent(m.id) + '&k=' + encodeURIComponent(key); }
+  function fullName(p) { return [p.first_name, p.middle_name, p.last_name].filter(Boolean).join(' '); }
+
+  /* ---------- extra cards on a meeting's page ---------- */
+  L.afterMeeting = function (m) {
+    T.m = m;
+    var box = $('mExtra'); if (!box) return;
+    var h = '';
+    var canLink = has('meetings.selfreg'), canConfirm = has('reg.confirmSelf');
+    if (m.status === 'open' && (canLink || (canConfirm && m.selfReg))) {
+      h += '<div class="card" style="margin-top:14px"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><h3>Self-registration link</h3>' +
+        '<p class="sub">' + (m.selfReg ? 'Open. People register themselves; you confirm them.' : 'Closed. Nobody can see it until you open it.') + '</p></div>' +
+        '<span class="pill ' + (m.selfReg ? 'g' : '') + '">' + (m.selfReg ? 'On' : 'Off') + '</span></div>';
+      if (m.selfReg && m.selfRegKey) {
+        var url = regUrl(m, m.selfRegKey);
+        var msg = 'Register for ' + m.name + ' here:\n' + url + '\nA leader at your center will confirm you.';
+        h += '<input readonly id="srUrl" value="' + esc(url) + '" style="margin-top:12px;font-size:13px">' +
+          '<div class="share-row"><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=' + esc(encodeURIComponent(msg)) + '">WhatsApp</a>' +
+          '<button class="btn soft" data-act="srCopy">Copy link</button>' +
+          (canConfirm ? '<a class="btn soft" href="#/pending/' + esc(m.id) + '">Waiting' + (m.pending ? ' (' + m.pending + ')' : '') + '</a>' : '') + '</div>';
+      }
+      if (canLink) {
+        h += '<div class="share-row">' + (m.selfReg
+          ? '<button class="btn ghost" data-act="srSet" data-v="off">Close the link</button><button class="btn ghost" data-act="srSet" data-v="new">New link</button>'
+          : '<button class="btn" data-act="srSet" data-v="on">Open the link</button>') + '</div>' +
+          (m.selfReg ? '<p class="help">New link: the old one stops working (use it if the link went to the wrong people).</p>' : '');
+      }
+      h += '</div>';
+    } else if (canConfirm && m.pending) {
+      h += '<div class="card" style="margin-top:14px"><a class="btn soft" href="#/pending/' + esc(m.id) + '">' + m.pending + ' waiting to confirm</a></div>';
+    }
+    if (has('meetings.assign') && m.status !== 'closed' && m.myCenters.length) {
+      h += '<div class="card" style="margin-top:14px" id="teamCard"><h3>Team for this meeting</h3><p class="sub"><span class="spin dark"></span> Loading…</p></div>';
+    }
+    box.innerHTML = h;
+    if ($('teamCard')) loadTeam(m);
+  };
+
+  function loadTeam(m) {
+    api('assignmentsGet', m.id).then(function (rows) {
+      T.team = rows;
+      var card = $('teamCard'); if (!card) return;
+      card.innerHTML = '<h3>Team for this meeting</h3><p class="sub">Who works the check-in. Leaders can always check in.</p><div class="list" style="margin-top:10px">' +
+        rows.map(function (r, i) {
+          var names = r.team.filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
+          return '<button class="item" data-act="teamOpen" data-i="' + i + '"><div class="t"><div class="n">' + esc(L.centerName(r.centerId)) + '</div><div class="m">' +
+            (r.chosen.length ? esc(names.join(', ')) : 'The whole center team (' + r.team.length + ')') + '</div></div><span class="pill' + (r.chosen.length ? ' g' : '') + '">' +
+            (r.chosen.length ? r.chosen.length + ' chosen' : 'All') + '</span></button>';
+        }).join('') + '</div>';
+    }).catch(function (e) { var c = $('teamCard'); if (c) c.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; });
+  }
+
+  function teamSheet(i) {
+    var r = T.team[i];
+    var body = '<p class="sub" style="margin-top:12px">Tick who works the check-in at <b>' + esc(L.centerName(r.centerId)) + '</b> for ' + esc(T.m.name) + '. Tick nobody to let the whole center team work.</p>' +
+      (r.team.length ? '<div class="checks" style="margin-top:10px">' + r.team.map(function (u) {
+        return '<label class="check"><input type="checkbox" data-u="' + esc(u.id) + '"' + (r.chosen.indexOf(u.id) >= 0 ? ' checked' : '') + '><span>' + esc(u.name) + '<small>' + esc(u.role) + '</small></span></label>';
+      }).join('') + '</div>' : '<p class="state" style="margin-top:12px">No assistants or registrars at this center yet. Add them in Team.</p>');
+    L.openSheet('Team · ' + L.centerName(r.centerId), body, '<button class="btn ghost" data-act="closeSheet">Cancel</button>' + (r.team.length ? '<button class="btn" id="teamSave">Save</button>' : ''));
+    if (!$('teamSave')) return;
+    $('teamSave').onclick = function () {
+      var btn = this, ids = Array.prototype.map.call($('sheetBox').querySelectorAll('input[data-u]:checked'), function (x) { return x.dataset.u; });
+      busy(btn, true);
+      api('assignmentsSave', T.m.id, r.centerId, ids).then(function () {
+        L.closeSheet(); toast(ids.length ? ids.length + ' chosen' : 'The whole team works this meeting'); loadTeam(T.m);
+      }).catch(function (e) { busy(btn, false); toast(e.message, true); });
+    };
+  }
+
+  /* ---------- waiting to confirm ---------- */
+  L.views.pending = function (mid) {
+    L.setView('<div class="hint"><span class="spin dark"></span> Loading…</div>');
+    Promise.all([api('meetingGet', mid), api('pendingList', mid)]).then(function (r) {
+      T.m = r[0]; T.pend = r[1];
+      var h = document.getElementById('topTitle'); if (h) h.textContent = 'Waiting · ' + T.m.short;
+      drawPending();
+    }).catch(L.failView);
+  };
+  function line(p) {
+    return esc([p.phone1, p.phone2, p.email, p.church, p.ph_code ? 'PH ' + p.ph_code : ''].filter(Boolean).join(' · '));
+  }
+  function drawPending() {
+    var list = T.pend;
+    L.setView('<div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><h2>Waiting to confirm</h2><p class="sub">' + list.length + ' from the self-registration link</p></div>' +
+      '<a class="btn ghost" href="#/meeting/' + esc(T.m.id) + '">Back</a></div>' +
+      (list.length ? list.map(function (x, i) {
+        var p = x.person;
+        return '<div class="card" style="margin-top:12px"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><h3>' + esc((x.title ? x.title + ' ' : '') + fullName(p)) + '</h3>' +
+          '<p class="sub">' + esc([p.gender, L.centerName(x.centerId)].filter(Boolean).join(' · ')) + '</p><p class="sub">' + line(p) + '</p></div>' +
+          '<span class="sub" style="font-size:12px">' + esc(String(x.at).slice(0, 16)) + '</span></div>' +
+          (x.candidates.length ? '<p class="l" style="margin-top:10px">Is this one of these people?</p>' + x.candidates.map(function (c) {
+            return '<div class="item" style="margin-top:6px"><div class="t"><div class="n">' + esc(c.person.name) + ' <span class="pill' + (c.strong ? ' g' : ' a') + '">Same ' + esc(c.why.join(', ')) + '</span>' +
+              (c.registeredAt ? ' <span class="pill b">Already registered</span>' : '') + '</div><div class="m">' + line(c.person) + '</div></div>' +
+              '<button class="btn soft" data-act="pAccept" data-i="' + i + '" data-p="' + esc(c.person.id) + '">Same person</button></div>';
+          }).join('') : '<p class="sub" style="margin-top:10px">Nobody like this on the list yet.</p>') +
+          '<div class="share-row" style="flex-direction:column"><button class="btn" data-act="pAccept" data-i="' + i + '" data-p="">' + (x.candidates.length ? 'No, a new person' : 'Confirm as a new person') + '</button>' +
+          '<button class="btn ghost" data-act="pReject" data-i="' + i + '">Turn down</button></div></div>';
+      }).join('') : '<div class="hint">Nobody is waiting. 🎉</div>'));
+  }
+
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-act]'); if (!el || !S.boot) return;
+    var act = el.dataset.act;
+    if (act === 'srCopy') {
+      var t = $('srUrl'); t.select();
+      var done = function () { toast('Link copied'); };
+      if (navigator.clipboard) navigator.clipboard.writeText(t.value).then(done, function () { document.execCommand('copy'); done(); }); else { document.execCommand('copy'); done(); }
+    } else if (act === 'srSet') {
+      var v = el.dataset.v;
+      if (v === 'new' && !confirm('Make a new link? The old link stops working at once.')) return;
+      if (v === 'off' && !confirm('Close the link? People can no longer register themselves. Those waiting can still be confirmed.')) return;
+      busy(el, true, 'Working…');
+      api('selfRegSet', T.m.id, v !== 'off', v === 'new').then(function () { toast(v === 'off' ? 'Link closed' : v === 'new' ? 'New link made' : 'Link open'); L.route(); })
+        .catch(function (x) { busy(el, false); toast(x.message, true); });
+    } else if (act === 'teamOpen') {
+      teamSheet(Number(el.dataset.i));
+    } else if (act === 'pAccept' || act === 'pReject') {
+      var x = T.pend[Number(el.dataset.i)];
+      if (act === 'pReject' && !confirm('Turn down ' + fullName(x.person) + '? They are not registered.')) return;
+      busy(el, true, act === 'pAccept' ? 'Confirming…' : 'Working…');
+      (act === 'pAccept' ? api('pendingAccept', x.id, el.dataset.p) : api('pendingReject', x.id)).then(function (r) {
+        toast(act === 'pReject' ? 'Turned down' : r.already ? 'Already registered: nothing added twice' : 'Registered');
+        T.pend = T.pend.filter(function (y) { return y.id !== x.id; }); drawPending();
+      }).catch(function (y) { busy(el, false); toast(y.message, true); });
+    }
+  });
+})();

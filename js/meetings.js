@@ -15,7 +15,7 @@
     if (b.can.reports) out.push({ r: 'reports', l: 'Reports', i: I.chart });
     return out;
   };
-  L.hiddenRoutes = ['meeting', 'checkin', 'person', 'import', 'duplicates', 'dectypes'];
+  L.hiddenRoutes = ['meeting', 'checkin', 'person', 'import', 'duplicates', 'dectypes', 'pending'];
   ['meetings', 'meeting', 'checkin', 'people', 'person', 'reports', 'import', 'duplicates', 'dectypes'].forEach(function (k) {
     L.titles[k] = { meetings: 'Meetings', meeting: 'Meeting', checkin: 'Check-in', people: 'People', person: 'Person', reports: 'Reports',
       import: 'Import an old meeting', duplicates: 'Possible duplicates', dectypes: 'Decision types' }[k];
@@ -193,7 +193,8 @@
       var m = r[0], rep = r[2];
       setTitle(m.short);
       var st = STATUS[m.status] || ['', ''];
-      var canCheck = m.status === 'open' && (has('reg.register') || has('reg.correct') || has('dec.record')) && m.myCenters.length;
+      var canCheck = m.status === 'open' && (has('reg.register') || has('reg.correct') || has('dec.record')) && m.checkinCenters.length;
+      var notOnTeam = m.status === 'open' && (has('reg.register') || has('reg.correct')) && m.myCenters.length && !m.checkinCenters.length;
       var acts = [];
       if (canCheck) acts.push('<a class="btn wide" href="#/checkin/' + esc(m.id) + '">' + I.check + 'Check-in</a>');
       if (rep) acts.push('<a class="btn soft" href="#/reports/' + esc(m.id) + '">' + I.chart + 'Report</a>');
@@ -207,11 +208,14 @@
       }
       view('<div class="card"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><h2>' + esc(m.name) + '</h2><p class="sub">' +
         esc([m.startDate && (m.startDate + (m.endDate && m.endDate !== m.startDate ? ' to ' + m.endDate : '')), m.decisionsOn ? 'Decisions recorded' : ''].filter(Boolean).join(' · ')) + '</p></div><span class="pill ' + st[1] + '">' + st[0] + '</span></div>' +
-        '<p class="l">Centers</p><div class="chips">' + (m.centers.length ? m.centers.map(function (c) { return '<span class="pill' + (m.myCenters.indexOf(c) >= 0 ? ' g' : '') + '">' + esc(centerName(c)) + '</span>'; }).join(' ') : '<span class="sub">None chosen yet</span>') + '</div>' +
+        '<p class="l">Centers</p><div class="chips">' + (m.centers.length ? m.centers.map(function (c) { return '<span class="pill' + (m.myCenters.indexOf(c) >= 0 ? ' g' : '') + '">' + esc((m.centerNames || {})[c] || centerName(c)) + '</span>'; }).join(' ') : '<span class="sub">None chosen yet</span>') + '</div>' +
         (m.questions.length ? '<p class="l">Extra questions</p><p class="sub">' + m.questions.map(function (q) { return esc(q.label); }).join(' · ') + '</p>' : '') + '</div>' +
         (rep ? cardsHTML(rep) : '') +
+        (notOnTeam ? '<div class="state warn" style="margin-top:12px">You are not on the team for this meeting. Your Center Leader chooses who works the check-in.</div>' : '') +
         '<div class="acts">' + acts.join('') + '</div>' +
-        (m.status === 'draft' && has('meetings.open') ? '<p class="help" style="margin-top:10px">Registrars see the meeting once it is open.</p>' : ''));
+        (m.status === 'draft' && has('meetings.open') ? '<p class="help" style="margin-top:10px">Registrars see the meeting once it is open.</p>' : '') +
+        '<div id="mExtra"></div>');
+      if (L.afterMeeting) L.afterMeeting(m);
     }).catch(fail);
   };
 

@@ -1,7 +1,7 @@
 /* LivingSeed Meetings — app (phase 1: single login, team, roles, centers) */
 (function () {
   'use strict';
-  var APP_VERSION = '2.1.0';
+  var APP_VERSION = '2.2.0';
   var CFG = window.LS_CONFIG || {};
   var API_URL = String(CFG.API_URL || '').trim();
   var SESSION_KEY = 'ls_session', LASTWAY_KEY = 'ls_lastWay';
@@ -117,7 +117,9 @@
       S.boot = b;
       var next = S.next; S.next = '';
       // Back to the Outreach Tracker after signing in, or straight there for "Outreach only" people.
-      if (b.me.outreach && b.me.outreachUrl && (next || (S.justSignedIn && !b.perms.length))) {
+      // "Outreach only" people: LivingSeed opens straight on the Outreach Tracker (their Account page stays reachable).
+      var onHome = !location.hash || location.hash === '#/' || location.hash === '#/home';
+      if (b.me.outreach && b.me.outreachUrl && (next || (!b.perms.length && (S.justSignedIn || onHome)))) {
         S.justSignedIn = false;
         location.href = next || b.me.outreachUrl;
         $('app').innerHTML = '<div class="signin"><img class="logo" src="img/logo.webp" alt=""><h1>LivingSeed</h1><p class="tag"><span class="spin"></span> Opening the Outreach Tracker…</p></div>';
@@ -323,7 +325,7 @@
       keys.forEach(function (k, i) { S.cache[k] = res[i]; }); return S.cache;
     });
   }
-  function centerName(id) { var c = (S.cache.centers || []).filter(function (x) { return x.id === id; })[0]; return c ? c.name : id; }
+  function centerName(id) { var c = (S.cache.centers || []).filter(function (x) { return x.id === id; })[0]; return c ? c.name : ((S.boot && S.boot.centerNames) || {})[id] || id; }
   function roleById(id) { return (S.cache.roles || []).filter(function (x) { return x.id === id; })[0]; }
 
   /* ---------------- team ---------------- */
