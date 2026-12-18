@@ -35,7 +35,7 @@
     ['MEETING_OPEN', 'Opened a meeting'], ['MEETING_CLOSED', 'Closed a meeting'], ['MEETING_DRAFT', 'Set a meeting back to draft'], ['PERSON_ADD', 'Added a new person'],
     ['PERSON_EDIT', 'Changed a person'], ['REG_ADD', 'Registered'], ['REG_EDIT', 'Changed a registration'], ['REG_UNDO', 'Undid a registration'],
     ['DECTYPE_ADD', 'Added a decision type'], ['DECTYPE_EDIT', 'Changed a decision type'], ['DUP_FLAG', 'Flagged a duplicate'], ['DUP_DIFFERENT', 'Marked as different people'],
-    ['MERGE', 'Merged two people'], ['UNMERGE', 'Undid a merge'], ['IMPORT', 'Imported a meeting'], ['EXPORT', 'Downloaded Excel']].forEach(function (x) { A[x[0]] = x[1]; });
+    ['MERGE', 'Merged two people'], ['UNMERGE', 'Undid a merge'], ['IMPORT', 'Imported a meeting'], ['EXPORT', 'Downloaded Excel'], ['DEMO_ADD', 'Added demo data'], ['DEMO_REMOVE', 'Removed demo data']].forEach(function (x) { A[x[0]] = x[1]; });
 
   /* ================= shared helpers ================= */
   function setTitle(t) { var h = $('topTitle'); if (h) h.textContent = t; }
@@ -222,12 +222,14 @@
   };
 
   function meetingEditor(m) {
-    var ms = (M.meetings || []).filter(function (x) { return !m || x.id !== m.id; });
+    var isDemoId = function (id) { return String(id || '').indexOf('DEMO-') === 0; };
+    var demoM = !!(m && isDemoId(m.id));
+    var ms = (M.meetings || []).filter(function (x) { return (!m || x.id !== m.id) && isDemoId(x.id) === demoM; });
     var st = { venues: m ? m.venues.map(function (v) { return { id: v.id, name: v.name, centerId: v.centerId, location: v.location }; }) : [], questions: m ? m.questions.map(function (q) { return { id: q.id, label: q.label, type: q.type, options: q.options.join('\n'), required: q.required }; }) : [] };
-    var allC = (S.cache.centers || []).filter(function (c) { return c.status === 'active' || st.venues.some(function (v) { return v.centerId === c.id; }); });
+    var allC = (S.cache.centers || []).filter(function (c) { return (c.status === 'active' && isDemoId(c.id) === demoM) || st.venues.some(function (v) { return v.centerId === c.id; }); });
     if (!m && !st.venues.length) st.venues = allC.map(function (c) { return { name: c.name, centerId: c.id, location: '' }; });
     var vRow = function (v, i) {
-      return '<div class="card vrow" style="margin-top:8px;padding:10px 12px"><div style="display:flex;gap:8px"><input class="vname" placeholder="Venue, e.g. SKD Stadium" value="' + esc(v.name) + '">' +
+      return '<div class="card vrow" style="margin-top:8px;padding:10px 12px"><div style="display:flex;gap:8px"><input class="vname" list="vSug" autocomplete="off" placeholder="Venue, e.g. SKD Stadium" value="' + esc(v.name) + '">' +
         '<button type="button" class="btn danger" data-act="vDel" data-i="' + i + '" aria-label="Remove venue">' + I.x + '</button></div>' +
         '<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><span class="sub" style="flex:none;font-size:13px">Run by</span><select class="vcenter" aria-label="Center that runs it">' + allC.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === v.centerId ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select></div>' +
         '<input class="vloc" placeholder="Place or address (optional)" value="' + esc(v.location || '') + '" style="margin-top:8px"><input type="hidden" class="vid" value="' + esc(v.id || '') + '"></div>';
@@ -269,6 +271,22 @@
       '<button type="button" class="btn ghost" data-act="qForm">Copy from a Google Form</button></div>';
     L.openSheet(m ? 'Edit ' + m.short : 'New meeting', body, '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="mSave">' + (m ? 'Save' : 'Create meeting') + '</button>');
     drawQs(); if ($('vList')) drawVs();
+    // names used at earlier meetings, so the same place is spelled the same way
+    var sugDl = document.getElementById('vSug') || document.createElement('datalist'); sugDl.id = 'vSug'; $('vList').parentElement.appendChild(sugDl);
+    var fillSug = function (list) {
+      M.vsug = list;
+      sugDl.innerHTML = list.map(function (v) { return '<option value="' + esc(v.name) + '">' + esc((centerName(v.centerId) || '') + (v.last ? ' · ' + v.last : '')) + '</option>'; }).join('');
+    };
+    if (M.vsug) fillSug(M.vsug); else api('venueSuggestions').then(fillSug).catch(function () {});
+    $('vList').addEventListener('change', function (e) {
+      if (!e.target.classList.contains('vname') || !M.vsug) return;
+      var hit = M.vsug.filter(function (v) { return v.name.toLowerCase() === e.target.value.trim().toLowerCase(); })[0];
+      if (!hit) return;
+      e.target.value = hit.name;
+      var row = e.target.closest('.vrow'), sel = row.querySelector('.vcenter'), loc = row.querySelector('.vloc');
+      if (allC.some(function (c) { return c.id === hit.centerId; })) sel.value = hit.centerId;
+      if (!loc.value && hit.location) loc.value = hit.location;
+    });
     if ($('vCopy')) $('vCopy').onchange = function () {
       var sel = this; if (!sel.value) return;
       api('meetingGet', sel.value).then(function (x) {
@@ -785,61 +803,186 @@
     return '<div class="tw"><table class="rt"><tr>' + head.map(function (h, i) { return '<th' + (i ? ' class="n"' : '') + '>' + esc(h) + '</th>'; }).join('') + '</tr>' +
       rows.map(function (r) { return '<tr>' + r.map(function (c, i) { return '<td' + (i ? ' class="n"' : '') + '>' + (c && c.html ? c.html : esc(c)) + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div>';
   }
+  /* bars by default, table on a tap; the choice is remembered on this phone */
+  function repMode() { return L.sget ? (L.sget('ls_repview') || 'bars') : 'bars'; }
+  var SEG = { mf: [['male', 'Men', 'm'], ['female', 'Women', 'f'], ['other', 'Not given', 'o']], rn: [['returning', 'Returning', 'r'], ['newcomers', 'New', 'n']] };
+  function numText(x, kind) {
+    if (kind === 'rn') return x.total + ' · ' + x.returning + ' returning · ' + x.newcomers + ' new';
+    return x.total + ' · ' + x.male + ' M · ' + x.female + ' F' + (x.other ? ' · ' + x.other + ' ?' : '');
+  }
+  function legend(kind) {
+    return '<div class="lgd">' + SEG[kind || 'mf'].filter(function (sg) { return sg[0] !== 'other'; }).map(function (sg) { return '<span><i class="sw ' + sg[2] + '"></i>' + sg[1] + '</span>'; }).join('') + '</div>';
+  }
+  /** items: [{label, sub, href, male, female, other, total, note}] */
+  function barCard(id, title, items, o) {
+    o = o || {};
+    var kind = o.kind || 'mf', mode = repMode();
+    var max = Math.max.apply(null, items.map(function (x) { return x.total; }).concat([1]));
+    var head = '<div class="rhead"><b>' + esc(title) + '</b><button type="button" class="btn mini ghost" data-act="repMode">' + (mode === 'bars' ? 'Table' : 'Bars') + '</button></div>' + (o.help ? '<p class="sub" style="margin:2px 0 6px">' + esc(o.help) + '</p>' : '');
+    if (!items.length) return '<div class="card" style="margin-top:12px">' + head + '<p class="sub">Nothing yet.</p></div>';
+    var name = function (x) { return (x.href ? '<a href="' + esc(x.href) + '">' + esc(x.label) + '</a>' : esc(x.label)) + (x.sub ? '<div class="sub" style="font-size:12px">' + esc(x.sub) + '</div>' : ''); };
+    if (mode === 'table') {
+      var cols = kind === 'rn' ? ['Returning', 'New', 'Total'] : ['Male', 'Female', 'Total'];
+      return '<div class="card" style="margin-top:12px">' + head + table([o.first || 'Name'].concat(cols).concat(o.extraHead ? [o.extraHead] : []), items.map(function (x) {
+        return [{ html: name(x) }].concat(kind === 'rn' ? [x.returning, x.newcomers, x.total] : [x.male, x.female, x.total]).concat(o.extraHead ? [x.extra === undefined ? '' : x.extra] : []);
+      })) + '</div>';
+    }
+    return '<div class="card" style="margin-top:12px">' + head + legend(kind) + '<div class="bars">' + items.map(function (x) {
+      var w = Math.round(x.total / max * 100);
+      var segs = SEG[kind].map(function (sg) { var v = x[sg[0]] || 0; return v ? '<i class="' + sg[2] + '" style="width:' + (v / (x.total || 1) * 100).toFixed(2) + '%" title="' + sg[1] + ' ' + v + '"></i>' : ''; }).join('');
+      return '<div class="brow"><div class="bl"><div class="bn">' + name(x) + '</div><div class="bv"><b>' + x.total + '</b>' + esc(numText(x, kind).replace(/^\d+/, '')) + (x.note ? ' <span class="' + (x.noteUp ? 'up' : 'down') + '">' + esc(x.note) + '</span>' : '') + (x.extra !== undefined && o.extraHead ? ' · ' + x.extra + ' ' + esc(o.extraHead.toLowerCase()) : '') + (o.of ? ' · ' + Math.round(x.total / o.of * 100) + '%' : '') + '</div></div>' +
+        '<div class="bt"><div class="bf" style="width:' + w + '%">' + segs + '</div></div></div>';
+    }).join('') + '</div></div>';
+  }
+  function repTabs(on, mid, cid) {
+    var t = function (k, label) { return '<button type="button" class="ch' + (on === k ? ' on' : '') + '" data-act="repTab" data-v="' + k + '" data-m="' + esc(mid || '') + '" data-c="' + esc(cid || '') + '">' + label + '</button>'; };
+    return '<div class="chips rtabs">' + t('meeting', 'This meeting') + t('questions', 'Questions') + t('years', 'Year to year') + '</div>';
+  }
+  function demoCard(ms) {
+    if (!has('system.settings')) return '';
+    var on = ms.some(function (m) { return m.demo; });
+    return '<div class="card" style="margin-top:12px"><b>Demo data</b><p class="sub">' + (on
+      ? 'Three made-up MLRs (2023 to 2025) with about 1,400 made-up people are in. They are marked "demo", are never found at check-in, and your real meetings and people are not touched. Remove them when you are done looking.'
+      : 'See how these reports look with made-up data: three MLRs (2023 to 2025), regions, zones, fields, venues, decisions and answers. Your real meetings and people are not touched, and you can remove it all with one tap.') +
+      '</p><div class="acts">' + (on ? '<button class="btn danger" data-act="demoRemove">Remove demo data</button>' : '<button class="btn soft" data-act="demoAdd">Add demo data</button>') + '</div></div>';
+  }
+  function upDown(now, before) { if (before === undefined || before === null) return null; var d = now - before; return { note: (d >= 0 ? '▲ ' : '▼ ') + Math.abs(d), noteUp: d >= 0 }; }
+
   L.views.reports = function (mid, cid) {
     loading('Counting…');
     api('meetingsList').then(function (ms) {
       M.meetings = ms;
-      if (!ms.length) return view('<div class="hint">No meetings yet.</div>');
-      var chosen = mid ? ms.filter(function (m) { return m.id === mid; })[0] : (ms.filter(function (m) { return m.status === 'open'; })[0] || ms[0]);
+      if (!ms.length) return view('<div class="hint">No meetings yet.</div>' + demoCard(ms));
+      var chosen = mid ? ms.filter(function (m) { return m.id === mid; })[0] : (ms.filter(function (m) { return m.status === 'open'; })[0] || ms.filter(function (m) { return !m.demo; })[0] || ms[0]);
       if (!chosen) chosen = ms[0];
+      var tab = M.repTab || 'meeting';
+      if (tab === 'years') return yearsView(ms, chosen, cid);
       var myC = S.boot.me.national ? chosen.allCenters : S.boot.me.centers;
-      return Promise.all([api('meetingReport', chosen.id, cid || ''), api('seriesReport', chosen.seriesId, cid || ''), loadBasics()]).then(function (r) {
-        var rep = r[0], ser = r[1];
-        setTitle('Reports · ' + chosen.short);
-        var decs = rep.decisions;
-        view('<div class="bar" style="margin-top:0"><select id="rM">' + ms.map(function (m) { return '<option value="' + esc(m.id) + '"' + (m.id === chosen.id ? ' selected' : '') + '>' + esc(m.short) + '</option>'; }).join('') + '</select>' +
-          '<select id="rC">' + (S.boot.me.national ? '<option value="">All centers</option>' : (myC.length > 1 || (rep.perArea && rep.perArea.length) ? '<option value="">' + (S.boot.me.areaLevel ? 'All of my ' + S.boot.me.areaLevel : 'My centers') + '</option>' : '')) +
-            ['region', 'zone', 'field'].map(function (lv) {
-              var list = (rep.perArea || []).filter(function (a) { return a.level === lv; });
-              return list.length ? '<optgroup label="' + { region: 'Regions', zone: 'Zones', field: 'Fields' }[lv] + '">' + list.map(function (a) { return '<option value="' + esc(a.id) + '"' + (a.id === cid ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') + '</optgroup>' : '';
-            }).join('') +
-            '<optgroup label="Centers">' + myC.map(function (c) { return '<option value="' + esc(c) + '"' + (c === cid ? ' selected' : '') + '>' + esc(centerName(c)) + '</option>'; }).join('') + '</optgroup></select>' +
-          (has('rep.export') ? '<button class="btn soft" data-act="exportMeeting" data-id="' + esc(chosen.id) + '" data-c="' + esc(cid || '') + '">' + I.download + 'Excel</button>' : '') + '</div>' +
-          cardsHTML(rep) +
-          (rep.previous ? '<p class="sub" style="margin-top:8px">' + esc(rep.previous.name) + ': ' + rep.previous.total.total + ' registered (' + g(rep.previous.total) + '). ' + (rep.total.total >= rep.previous.total.total ? '▲ ' : '▼ ') + Math.abs(rep.total.total - rep.previous.total.total) + '</p>' : '') +
-          ['region', 'zone', 'field'].map(function (lv) {
-            var list = (rep.perArea || []).filter(function (a) { return a.level === lv; });
-            if (!list.length || (cid && list.length === 1 && list[0].id === cid)) return '';
-            var parentName = function (a) { var p = (rep.perArea || []).filter(function (x) { return x.id === a.parentId; })[0] || L.geo().areas.filter(function (x) { return x.id === a.parentId; })[0]; return p ? p.name : ''; };
-            return '<div class="card" style="margin-top:12px"><b>By ' + lv + '</b>' + table([({ region: 'Region', zone: 'Zone', field: 'Field' })[lv], 'Male', 'Female', 'Total'].concat(rep.decisions ? ['Decisions'] : []), list.map(function (a) {
-              return [{ html: '<a href="#/reports/' + esc(chosen.id) + '/' + esc(a.id) + '">' + esc(a.name) + '</a>' + (lv !== 'region' ? '<div class="sub" style="font-size:12px">' + esc(parentName(a)) + '</div>' : '') + (a.joint ? '<div class="sub" style="font-size:12px">incl. ' + a.joint + ' joint center' + (a.joint > 1 ? 's' : '') + '</div>' : '') }, a.male, a.female, a.total].concat(rep.decisions ? [a.decisions || 0] : []);
-            })) + '</div>';
-          }).join('') +
-          (rep.perVenue && rep.perVenue.length ? '<div class="card" style="margin-top:12px"><b>By venue</b>' + table(['Venue', 'Male', 'Female', 'Total'], rep.perVenue.map(function (x) {
-            return [{ html: esc(x.venue) + (x.center && x.center !== x.venue ? '<div class="sub" style="font-size:12px">' + esc(x.center) + '</div>' : '') }, x.male, x.female, x.total];
-          })) + '</div>' : '') +
-          '<div class="card" style="margin-top:12px"><b>By center</b>' + table(['Center', 'Male', 'Female', 'Total'].concat(decs ? ['Decisions'] : []), rep.perCenter.map(function (x) {
-            var dc = decs ? (decs.byCenter.filter(function (y) { return y.center === x.center; })[0] || { total: 0 }) : null;
-            return [x.center, x.male, x.female, x.total].concat(dc ? [dc.total] : []);
-          })) + '</div>' +
-          (decs ? '<div class="card" style="margin-top:12px"><b>Decisions by type and gender</b>' + table(['Decision type', 'Male', 'Female', 'Total'], decs.byType.map(function (t) {
-            return [{ html: esc(t.name) + (t.scope === 'center' ? ' <span class="pill">' + esc(t.center) + '</span>' : '') }, t.male, t.female, t.total];
-          }).concat([[{ html: '<b>All decisions</b>' }, decs.total.male, decs.total.female, decs.total.total]])) + '</div>' : '') +
-          '<div class="card" style="margin-top:12px"><b>Age groups</b>' + table(['Age', 'Male', 'Female', 'Total'], rep.ages.filter(function (a) { return a.total; }).map(function (a) { return [a.group, a.male, a.female, a.total]; })) + '</div>' +
-          '<div class="card" style="margin-top:12px"><b>' + esc((ser[0] && ser[0].series) || 'Series') + ' over the years</b>' + table(['Meeting', 'Male', 'Female', 'Total', 'First time'].concat(ser.some(function (s) { return s.decisions; }) ? ['Decisions'] : []), ser.map(function (s) {
-            return [s.short, s.total.male, s.total.female, s.total.total, s.firstTime].concat(ser.some(function (x) { return x.decisions; }) ? [s.decisions ? s.decisions.total : '—'] : []);
-          })) + '</div>' +
-          '<div class="card" style="margin-top:12px"><b>Registrars</b>' + table(['Registered by', 'People'], rep.registrars.map(function (x) { return [x.name, x.count]; })) + '</div>' +
-          '<div class="card" style="margin-top:12px"><b>Lists of people</b><p class="sub">Phone numbers included, for follow-up.</p><div class="acts">' +
-          '<button class="btn soft" data-act="listFirst" data-id="' + esc(chosen.id) + '">First-timers at ' + esc(chosen.short) + '</button>' +
-          '<button class="btn soft" data-act="listStopped" data-id="' + esc(chosen.id) + '">Stopped coming</button>' +
-          '<button class="btn soft" data-act="listNotIn">Came to one series, not another</button></div></div>');
-        var nav = function () { location.hash = '#/reports/' + $('rM').value + ($('rC').value ? '/' + $('rC').value : ''); };
-        $('rM').onchange = function () { $('rC').value = ''; nav(); }; $('rC').onchange = nav;
-        M.repCenter = cid || '';
+      return Promise.all([api('meetingReport', chosen.id, cid || ''), loadBasics()]).then(function (r) {
+        M.repData = { rep: r[0], ms: ms, chosen: chosen, cid: cid, myC: myC };
+        drawReport();
       });
     }).catch(fail);
   };
+  function scopeSelect(rep, myC, cid, chosen) {
+    return '<select id="rC">' + (S.boot.me.national ? '<option value="">All centers</option>' : (myC.length > 1 || (rep.perArea && rep.perArea.length) ? '<option value="">' + (S.boot.me.areaLevel ? 'All of my ' + S.boot.me.areaLevel : 'My centers') + '</option>' : '')) +
+      ['region', 'zone', 'field'].map(function (lv) {
+        var list = (rep.perArea || []).filter(function (a) { return a.level === lv; });
+        return list.length ? '<optgroup label="' + { region: 'Regions', zone: 'Zones', field: 'Fields' }[lv] + '">' + list.map(function (a) { return '<option value="' + esc(a.id) + '"' + (a.id === cid ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') + '</optgroup>' : '';
+      }).join('') +
+      '<optgroup label="Centers">' + myC.filter(function (c) { return chosen.demo === (String(c).indexOf('DEMO-') === 0); }).map(function (c) { return '<option value="' + esc(c) + '"' + (c === cid ? ' selected' : '') + '>' + esc(centerName(c)) + '</option>'; }).join('') + '</optgroup></select>';
+  }
+  function drawReport() {
+    var d = M.repData, rep = d.rep, chosen = d.chosen, cid = d.cid, ms = d.ms, tab = M.repTab || 'meeting';
+    setTitle('Reports · ' + chosen.short);
+    var decs = rep.decisions;
+    var top = repTabs(tab, chosen.id, cid) +
+      '<div class="bar" style="margin-top:8px"><select id="rM">' + ms.map(function (m) { return '<option value="' + esc(m.id) + '"' + (m.id === chosen.id ? ' selected' : '') + '>' + esc(m.short) + (m.demo ? ' · demo' : '') + '</option>'; }).join('') + '</select>' +
+      scopeSelect(rep, d.myC, cid, chosen) +
+      (has('rep.export') ? '<button class="btn soft" data-act="exportMeeting" data-id="' + esc(chosen.id) + '" data-c="' + esc(cid || '') + '">' + I.download + 'Excel</button>' : '') + '</div>' +
+      (chosen.demo ? '<div class="state" style="margin-top:8px">Demo data, made up to show the reports. Your real meetings are not affected.</div>' : '');
+    var body;
+    if (tab === 'questions') {
+      body = rep.questions.length ? rep.questions.map(function (q) {
+        var multi = q.type === 'multi', text = q.type !== 'choice' && !multi;
+        return barCard('q' + q.id, q.label, q.options.map(function (o) { return { label: o.value, male: o.male, female: o.female, other: o.other, total: o.total }; }), {
+          first: 'Answer', of: q.answered.total,
+          help: q.answered.total + ' of ' + q.of + ' answered (' + q.answered.male + ' M · ' + q.answered.female + ' F)' + (multi ? '. People could choose more than one.' : '') + (text ? '. The most common answers.' : '')
+        });
+      }).join('') : '<div class="hint" style="margin-top:12px">This meeting has no extra questions. You can add them when you edit the meeting.</div>';
+    } else {
+      var parentName = function (a) { var p = (rep.perArea || []).filter(function (x) { return x.id === a.parentId; })[0] || L.geo().areas.filter(function (x) { return x.id === a.parentId; })[0]; return p ? p.name : ''; };
+      body = cardsHTML(rep) +
+        (rep.previous ? '<p class="sub" style="margin-top:8px">' + esc(rep.previous.name) + ': ' + rep.previous.total.total + ' registered (' + g(rep.previous.total) + '). ' + (rep.total.total >= rep.previous.total.total ? '▲ ' : '▼ ') + Math.abs(rep.total.total - rep.previous.total.total) + '</p>' : '') +
+        barCard('ret', 'Returning and new', [{ label: 'Returning', male: rep.returning.male, female: rep.returning.female, other: rep.returning.other, total: rep.returning.total }, { label: 'New', male: rep.newcomers.male, female: rep.newcomers.female, other: rep.newcomers.other, total: rep.newcomers.total }], { first: '' }) +
+        ['region', 'zone', 'field'].map(function (lv) {
+          var list = (rep.perArea || []).filter(function (a) { return a.level === lv; }).sort(function (a, b) { return b.total - a.total; });
+          if (!list.length || (cid && list.length === 1 && list[0].id === cid)) return '';
+          return barCard(lv, 'By ' + lv, list.map(function (a) {
+            return { label: a.name, href: '#/reports/' + chosen.id + '/' + a.id, sub: [lv !== 'region' ? parentName(a) : '', a.joint ? 'incl. ' + a.joint + ' joint center' + (a.joint > 1 ? 's' : '') : ''].filter(Boolean).join(' · '), male: a.male, female: a.female, other: a.other, total: a.total, extra: decs ? (a.decisions || 0) : undefined };
+          }), { first: ({ region: 'Region', zone: 'Zone', field: 'Field' })[lv], extraHead: decs ? 'Decisions' : '' });
+        }).join('') +
+        (rep.perVenue && rep.perVenue.length ? barCard('venue', 'By venue', rep.perVenue.map(function (x) { return { label: x.venue, sub: x.center && x.center !== x.venue ? x.center : '', male: x.male, female: x.female, other: x.other, total: x.total }; }), { first: 'Venue' }) : '') +
+        barCard('center', 'By center', rep.perCenter.map(function (x) {
+          var dc = decs ? (decs.byCenter.filter(function (y) { return y.center === x.center; })[0] || { total: 0 }) : null;
+          return { label: x.center, male: x.male, female: x.female, other: x.other, total: x.total, extra: dc ? dc.total : undefined };
+        }), { first: 'Center', extraHead: decs ? 'Decisions' : '' }) +
+        (decs ? barCard('dec', 'Decisions by type', decs.byType.map(function (t) { return { label: t.name, sub: t.scope === 'center' ? t.center : '', male: t.male, female: t.female, other: t.other, total: t.total }; }), { first: 'Decision type', help: 'All decisions: ' + decs.total.total + ' (' + g(decs.total) + ')' }) : '') +
+        barCard('age', 'Age groups', rep.ages.filter(function (a) { return a.total; }).map(function (a) { return { label: a.group, male: a.male, female: a.female, other: a.other, total: a.total }; }), { first: 'Age' }) +
+        '<div class="card" style="margin-top:12px"><b>Registrars</b>' + table(['Registered by', 'People'], rep.registrars.map(function (x) { return [x.name, x.count]; })) + '</div>' +
+        '<div class="card" style="margin-top:12px"><b>Lists of people</b><p class="sub">Phone numbers included, for follow-up.</p><div class="acts">' +
+        '<button class="btn soft" data-act="listFirst" data-id="' + esc(chosen.id) + '">First-timers at ' + esc(chosen.short) + '</button>' +
+        '<button class="btn soft" data-act="listStopped" data-id="' + esc(chosen.id) + '">Stopped coming</button>' +
+        '<button class="btn soft" data-act="listNotIn">Came to one series, not another</button></div></div>';
+    }
+    var y = window.scrollY;
+    view(top + body + demoCard(ms));
+    if (M.keepScroll) { window.scrollTo(0, y); M.keepScroll = false; }
+    var nav = function () { location.hash = '#/reports/' + $('rM').value + ($('rC').value ? '/' + $('rC').value : ''); };
+    $('rM').onchange = function () { $('rC').value = ''; nav(); }; $('rC').onchange = nav;
+    M.repCenter = cid || '';
+  }
+
+  /* year to year: one series over the years */
+  function yearsView(ms, chosen, cid) {
+    var seen = {}, series = [];
+    ms.forEach(function (m) { if (!seen[m.seriesId]) { seen[m.seriesId] = 1; series.push({ id: m.seriesId, name: m.seriesName || m.short, demo: m.demo }); } });
+    var sid = M.repSeries && seen[M.repSeries] ? M.repSeries : chosen.seriesId;
+    return api('trendReport', sid, cid || '').then(function (t) {
+      M.repData = { years: t, series: series, sid: sid, cid: cid, chosen: chosen, ms: ms };
+      drawYears();
+    });
+  }
+  function drawYears() {
+    var d = M.repData, t = d.years, cid = d.cid, mt = t.meetings, demo = String(d.sid).indexOf('DEMO-') === 0;
+    setTitle('Reports · ' + t.series + ' year to year');
+    var areaOpts = ['region', 'zone', 'field'].map(function (lv) {
+      var list = (t.perArea || []).filter(function (a) { return a.level === lv; });
+      return list.length ? '<optgroup label="' + { region: 'Regions', zone: 'Zones', field: 'Fields' }[lv] + '">' + list.map(function (a) { return '<option value="' + esc(a.id) + '"' + (a.id === cid ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') + '</optgroup>' : '';
+    }).join('');
+    var top = repTabs('years', d.chosen.id, cid) +
+      '<div class="bar" style="margin-top:8px"><select id="ySer">' + d.series.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === d.sid ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select>' +
+      '<select id="yC"><option value="">' + (S.boot.me.national ? 'All centers' : 'All of mine') + '</option>' + areaOpts +
+      '<optgroup label="Centers">' + t.perCenter.map(function (c) { return '<option value="' + esc(c.centerId) + '"' + (c.centerId === cid ? ' selected' : '') + '>' + esc(c.center) + '</option>'; }).join('') + '</optgroup></select></div>' +
+      (demo ? '<div class="state" style="margin-top:8px">Demo data, made up to show the reports. Your real meetings are not affected.</div>' : '');
+    if (!mt.length) return view(top + '<div class="hint" style="margin-top:12px">No meetings in this series yet.</div>');
+    var last = mt[mt.length - 1], prev = mt[mt.length - 2];
+    var body = '<div class="mcards" style="margin-top:12px">' +
+      '<div class="mc"><span>' + esc(last.short) + '</span><b>' + last.total.total + '</b><small>' + g(last.total) + '</small></div>' +
+      (prev ? '<div class="mc"><span>Change from ' + esc(prev.short) + '</span><b>' + (last.total.total >= prev.total.total ? '▲ ' : '▼ ') + Math.abs(last.total.total - prev.total.total) + '</b><small>' + (prev.total.total ? Math.round((last.total.total - prev.total.total) / prev.total.total * 100) + '%' : '') + '</small></div>' : '') +
+      '<div class="mc"><span>Returning</span><b>' + last.returning.total + '</b><small>' + (last.total.total ? Math.round(last.returning.total / last.total.total * 100) : 0) + '% of ' + esc(last.short) + '</small></div></div>' +
+      barCard('yt', 'Registered each year', mt.map(function (m, i) { var x = m.total, u = upDown(x.total, i ? mt[i - 1].total.total : null); return { label: m.short, male: x.male, female: x.female, other: x.other, total: x.total, note: u && u.note, noteUp: u && u.noteUp }; }), { first: 'Meeting' }) +
+      barCard('yr', 'Returning and new each year', mt.map(function (m) { return { label: m.short, returning: m.returning.total, newcomers: m.newcomers.total, total: m.total.total }; }), { first: 'Meeting', kind: 'rn', help: 'Returning means they came to any LivingSeed meeting before.' }) +
+      barCard('yrm', 'Returning each year, men and women', mt.map(function (m) { var x = m.returning; return { label: m.short, male: x.male, female: x.female, other: x.other, total: x.total }; }), { first: 'Meeting' }) +
+      (mt.some(function (m) { return m.decisions; }) ? barCard('yd', 'Decisions each year', mt.filter(function (m) { return m.decisions; }).map(function (m) { var x = m.decisions; return { label: m.short, male: x.male, female: x.female, other: x.other, total: x.total }; }), { first: 'Meeting' }) : '') +
+      ['region', 'zone', 'field'].map(function (lv) {
+        var list = (t.perArea || []).filter(function (a) { return a.level === lv && a.byMeeting.some(function (x) { return x.total; }); });
+        if (!list.length || cid) return '';
+        return yearGroups('By ' + lv + ' over the years', list.map(function (a) { return { name: a.name, rows: a.byMeeting }; }), mt);
+      }).join('') +
+      (cid && t.perCenter.length < 2 ? '' : yearGroups('By center over the years', t.perCenter.map(function (c) { return { name: c.center, rows: c.byMeeting }; }), mt));
+    view(top + body + demoCard(d.ms));
+    $('ySer').onchange = function () { M.repSeries = $('ySer').value; location.hash = '#/reports/' + d.chosen.id; L.route(); };
+    $('yC').onchange = function () { location.hash = '#/reports/' + d.chosen.id + ($('yC').value ? '/' + $('yC').value : ''); };
+  }
+  /** a group per center (or area): one bar per year, men and women */
+  function yearGroups(title, groups, mt) {
+    var mode = repMode();
+    var head = '<div class="rhead"><b>' + esc(title) + '</b><button type="button" class="btn mini ghost" data-act="repMode">' + (mode === 'bars' ? 'Table' : 'Bars') + '</button></div>';
+    if (mode === 'table') return '<div class="card" style="margin-top:12px">' + head + table(['Name'].concat(mt.map(function (m) { return m.short; })), groups.map(function (gp) {
+      return [gp.name].concat(gp.rows.map(function (x) { return { html: '<b>' + x.total + '</b><div class="sub" style="font-size:11px">' + x.male + ' M · ' + x.female + ' F</div>' }; }));
+    })) + '</div>';
+    var max = Math.max.apply(null, groups.map(function (gp) { return Math.max.apply(null, gp.rows.map(function (x) { return x.total; })); }).concat([1]));
+    return '<div class="card" style="margin-top:12px">' + head + legend('mf') + groups.map(function (gp) {
+      var lastT = gp.rows[gp.rows.length - 1].total, prevT = gp.rows.length > 1 ? gp.rows[gp.rows.length - 2].total : null, u = upDown(lastT, prevT);
+      return '<div class="ygrp"><div class="yname">' + esc(gp.name) + (u ? ' <span class="' + (u.noteUp ? 'up' : 'down') + '">' + esc(u.note) + '</span>' : '') + '</div>' + gp.rows.map(function (x, i) {
+        var w = Math.round(x.total / max * 100);
+        return '<div class="yrow"><span class="yl">' + esc(mt[i].year || mt[i].short) + '</span><div class="bt"><div class="bf" style="width:' + w + '%">' +
+          (x.male ? '<i class="m" style="width:' + (x.male / x.total * 100).toFixed(2) + '%"></i>' : '') + (x.female ? '<i class="f" style="width:' + (x.female / x.total * 100).toFixed(2) + '%"></i>' : '') + (x.other ? '<i class="o" style="width:' + (x.other / x.total * 100).toFixed(2) + '%"></i>' : '') +
+          '</div></div><span class="yv">' + (x.total ? '<b>' + x.total + '</b> ' + x.male + ' M · ' + x.female + ' F' : '<span class="sub">—</span>') + '</span></div>';
+      }).join('') + '</div>';
+    }).join('') + '</div>';
+  }
   function showList(title, people) {
     L.openSheet(title + ' (' + people.length + ')', people.length ? people.map(function (p) {
       return '<div class="feed"><div style="min-width:0"><a href="#/person/' + esc(p.id) + '" data-act="closeSheet"><b>' + esc(p.name) + '</b></a><div class="sub">' + esc([p.gender, p.center, p.church].filter(Boolean).join(' · ')) + '</div><div style="margin-top:4px">' + contactLinks(p) + '</div></div></div>';
@@ -869,6 +1012,23 @@
         if (v === 'closed' && !confirm('Close this meeting? Registration stops; reports stay.')) return;
         busy(el, true, 'Working…');
         return api('meetingSetStatus', el.dataset.id, v).then(function () { toast(v === 'open' ? 'Meeting is open' : 'Meeting closed'); L.route(); }).catch(function (x) { busy(el, false); toast(x.message, true); });
+      }
+      case 'demoAdd':
+        busy(el, true, 'Adding demo data…');
+        return api('demoCreate').then(function (r) { toast('Demo added: ' + r.meetings + ' meetings, ' + r.people + ' people'); M.repSeries = 'DEMO-S1'; M.vsug = null; location.hash = '#/reports/DEMO-M2025'; L.route(); })
+          .catch(function (x) { busy(el, false); toast(x.message, true); });
+      case 'demoRemove':
+        if (!confirm('Remove all demo data? Only the made-up meetings and people go. Your real data stays as it is.')) return;
+        busy(el, true, 'Removing…');
+        return api('demoRemove').then(function () { toast('Demo data removed'); M.repSeries = ''; location.hash = '#/reports'; L.route(); })
+          .catch(function (x) { busy(el, false); toast(x.message, true); });
+      case 'repMode':
+        L.sset('ls_repview', repMode() === 'bars' ? 'table' : 'bars'); M.keepScroll = true;
+        return M.repData && M.repData.years ? drawYears() : drawReport();
+      case 'repTab': {
+        var was = M.repTab || 'meeting'; M.repTab = el.dataset.v;
+        if (was !== 'years' && M.repTab !== 'years' && M.repData && M.repData.rep) return drawReport();
+        return L.route();
       }
       case 'exportMeeting':
         busy(el, true, 'Preparing…');

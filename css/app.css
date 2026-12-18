@@ -220,3 +220,34 @@ details.more summary::-webkit-details-marker{display:none}
 .tr-region+.tr-region{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
 .btn.mini{padding:5px 10px;font-size:12.5px;min-height:0}
 .ch.off{opacity:.5;text-decoration:line-through}
+
+/* 2.7 reports: bars with men and women */
+.rtabs{margin-top:0}
+.rhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.lgd{display:flex;gap:14px;font-size:12.5px;color:var(--ink2);margin:6px 0 2px}
+.lgd span{display:inline-flex;align-items:center;gap:5px}
+.sw{display:inline-block;width:11px;height:11px;border-radius:3px}
+.bars{margin-top:6px}
+.brow{padding:8px 0;border-bottom:1px solid var(--line)}
+.brow:last-child{border-bottom:0}
+.bl{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:5px}
+.bn{min-width:0;font-size:14px;font-weight:600;color:var(--ink)}
+.bn a{color:var(--forest2)}
+.bv{flex:none;font-size:12.5px;color:var(--ink2);white-space:nowrap;text-align:right}
+.bv b{font-size:15px;color:var(--forest2);margin-right:2px}
+.bt{background:#eef3ef;border-radius:7px;height:14px;overflow:hidden;flex:1}
+.bf{display:flex;height:100%;border-radius:7px;overflow:hidden;min-width:2px}
+.bf i,.sw{background:#9aa5a0}
+.bf i.m,.sw.m{background:#2f6fb3}
+.bf i.f,.sw.f{background:#d9578f}
+.bf i.r,.sw.r{background:#1f7a4d}
+.bf i.n,.sw.n{background:#e0a526}
+.up{color:#1f7a4d;font-weight:700}.down{color:#c0392b;font-weight:700}
+.ygrp{padding:9px 0;border-bottom:1px solid var(--line)}
+.ygrp:last-child{border-bottom:0}
+.yname{font-weight:700;font-size:14px;margin-bottom:5px}
+.yrow{display:flex;align-items:center;gap:8px;margin:3px 0}
+.yl{flex:none;width:38px;font-size:12px;color:var(--mute);font-weight:700}
+.yv{flex:none;min-width:118px;font-size:12px;color:var(--ink2);text-align:right;white-space:nowrap}
+.yv b{color:var(--forest2);font-size:13.5px}
+@media (max-width:380px){.bl{flex-direction:column;gap:2px}.bv{text-align:left}.yv{min-width:96px}}
