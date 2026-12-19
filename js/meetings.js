@@ -888,7 +888,9 @@
         '<p class="sub">Zoom meeting ID ' + esc(String(z.id).replace(/(\d{3})(\d{4})(\d+)/, '$1 $2 $3')) + (z.passcode ? ' · passcode ' + esc(z.passcode) : '') + '</p></div>' +
         '<span class="pill ' + (d.done === d.venues.length && d.venues.length ? 'g' : 'a') + '">' + d.done + ' of ' + d.venues.length + ' venues</span></div>' +
         (d.canSetUp ? '<details class="more"><summary>Change time or title</summary>' + zoomFields(z) + '<div class="acts"><button class="btn soft" data-act="zoomCreate" data-id="' + esc(mid) + '">Save in Zoom</button><button class="btn ghost" data-act="zoomUnlink" data-id="' + esc(mid) + '">Stop using this Zoom meeting</button></div></details>' : '') +
-        '<p class="help" style="margin-top:8px">Each venue gets its own link, which Zoom emails to the address given. A link works on one device at a time, so use it on the venue\'s screen. In Zoom the venue shows as “center + venue”.</p></div>';
+        '<p class="help" style="margin-top:8px">Each venue gets its own link, which Zoom emails to the address given. A link works on one device at a time, so use it on the venue\'s screen. In Zoom the venue shows as “center + venue”.</p>' +
+        (d.canSetUp ? '<p class="help">Only venue links get in: anyone who registers on Zoom\'s own page waits for your approval, and the waiting room is on.</p>' +
+          '<div class="acts"><button class="btn soft mini" data-act="zoomWaiting" data-id="' + esc(mid) + '">Waiting for approval</button><button class="btn soft mini" data-act="zoomJoined" data-id="' + esc(mid) + '">Who joined</button></div><div id="zExtra"></div>' : '') + '</div>';
     }
     var list = d.venues.map(function (v) {
       var l = v.link;
@@ -925,6 +927,15 @@
       return api('zoomUnlink', el.dataset.id).then(function () { toast('Done'); L.route(); }).catch(function (e) { toast(e.message, true); });
     }
     if (act === 'zoomEdit') { var f = document.querySelector('.zform[data-v="' + el.dataset.v + '"]'); f.hidden = !f.hidden; if (!f.hidden) f.querySelector('.zEmail').focus(); return; }
+    if (act === 'zoomWaiting') return zoomWaitingView(el.dataset.id, el);
+    if (act === 'zoomJoined') return zoomJoinedView(el.dataset.id, el);
+    if (act === 'zoomDecide') {
+      var yes = el.dataset.v === '1';
+      if (!yes && !confirm('Reject ' + el.dataset.e + '? They cannot join.')) return;
+      busy(el, true, '…');
+      return api('zoomDecide', el.dataset.id, el.dataset.r, el.dataset.e, yes).then(function () { toast(yes ? 'Approved: Zoom emails them the link' : 'Rejected'); zoomWaitingView(el.dataset.id, document.querySelector('[data-act=zoomWaiting]')); })
+        .catch(function (e) { busy(el, false); toast(e.message, true); });
+    }
     if (act === 'zoomCopy') { var done = function () { toast('Link copied'); }; if (navigator.clipboard) navigator.clipboard.writeText(el.dataset.v).then(done, done); return; }
     if (act === 'zoomLink' || act === 'zoomAgain') {
       var box = document.querySelector('.zform[data-v="' + el.dataset.v + '"]');
@@ -939,6 +950,31 @@
       busy(el, true, 'Cancelling…');
       return api('zoomCancel', mid, el.dataset.v).then(function () { toast('Link cancelled'); L.route(); refreshTodo(); }).catch(function (e) { busy(el, false); toast(e.message, true); });
     }
+  }
+  function zoomWaitingView(mid, el) {
+    busy(el, true, 'Asking Zoom…');
+    api('zoomWaiting', mid).then(function (list) {
+      busy(el, false);
+      $('zExtra').innerHTML = '<div class="state ' + (list.length ? 'warn' : 'ok') + '" style="margin-top:10px"><b>' + (list.length ? list.length + ' waiting for approval' : 'Nobody is waiting') + '</b>' +
+        '<p style="margin:4px 0 0;font-size:13px">' + (list.length ? 'They registered on Zoom\'s own page, not through a venue link. Approve only people you know.' : 'Everyone in Zoom came through a venue link.') + '</p>' +
+        list.map(function (x) {
+          return '<div class="feed"><div style="min-width:0"><b>' + esc(x.name) + '</b><div class="sub">' + esc(x.email) + '</div></div><div class="acts" style="margin:0;flex:none">' +
+            '<button class="btn soft mini" data-act="zoomDecide" data-id="' + esc(mid) + '" data-r="' + esc(x.id) + '" data-e="' + esc(x.email) + '" data-v="1">Approve</button>' +
+            '<button class="btn ghost mini danger-t" data-act="zoomDecide" data-id="' + esc(mid) + '" data-r="' + esc(x.id) + '" data-e="' + esc(x.email) + '" data-v="0">Reject</button></div></div>';
+        }).join('') + '</div>';
+    }).catch(function (e) { busy(el, false); toast(e.message, true); });
+  }
+  function zoomJoinedView(mid, el) {
+    busy(el, true, 'Getting Zoom\'s report…');
+    api('zoomJoined', mid).then(function (r) {
+      busy(el, false);
+      if (!r.ended) { $('zExtra').innerHTML = '<div class="state" style="margin-top:10px">Zoom gives the list of who joined after the meeting has ended (usually a few minutes later).</div>'; return; }
+      var t = function (iso) { var d = new Date(iso); return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-GB', { timeZone: 'Africa/Monrovia', hour: '2-digit', minute: '2-digit' }); };
+      var joined = r.venues.filter(function (v) { return v.joined; }).length;
+      $('zExtra').innerHTML = '<div class="card" style="margin-top:10px;padding:12px"><b>Who joined</b><p class="sub">' + joined + ' of ' + r.venues.length + ' venues joined' + (r.others.length ? ' · ' + r.others.length + ' without a venue link' : '') + '</p>' +
+        r.venues.map(function (v) { return '<div class="feed"><div style="min-width:0">' + (v.joined ? '✅ ' : '❌ ') + '<b>' + esc(v.venue) + '</b><div class="sub">' + esc(v.email) + '</div></div><div class="sub" style="text-align:right">' + (v.joined ? 'from ' + t(v.first) + '<br>' + v.minutes + ' min' + (v.times > 1 ? ' · rejoined ' + (v.times - 1) + '×' : '') : 'did not join') + '</div></div>'; }).join('') +
+        (r.others.length ? '<div class="group-h">⚠️ Joined without a venue link</div>' + r.others.map(function (o) { return '<div class="feed"><div style="min-width:0"><b>' + esc(o.name) + '</b><div class="sub">' + esc(o.email || 'no email') + '</div></div><div class="sub" style="text-align:right">from ' + t(o.first) + '<br>' + o.minutes + ' min</div></div>'; }).join('') : '') + '</div>';
+    }).catch(function (e) { busy(el, false); toast(e.message, true); });
   }
   function refreshTodo() { S.quietCall = true; api('bootstrap').then(function (b) { S.boot.zoomTodo = b.zoomTodo; }).catch(function () {}); }
 
@@ -1166,6 +1202,7 @@
         busy(el, true, 'Removing…');
         return api('demoRemove').then(function () { toast('Demo data removed'); M.repSeries = ''; location.hash = '#/reports'; L.route(); })
           .catch(function (x) { busy(el, false); toast(x.message, true); });
+      case 'zoomWaiting': case 'zoomJoined': case 'zoomDecide':
       case 'zoomCreate': case 'zoomUnlink': case 'zoomEdit': case 'zoomCopy': case 'zoomLink': case 'zoomAgain': case 'zoomCancelLink': return zoomAct(act, el);
       case 'repMode':
         L.sset('ls_repview', repMode() === 'bars' ? 'table' : 'bars'); M.keepScroll = true;

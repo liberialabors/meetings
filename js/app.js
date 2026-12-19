@@ -1,7 +1,7 @@
 /* LivingSeed Meetings — app (phase 1: single login, team, roles, centers) */
 (function () {
   'use strict';
-  var APP_VERSION = '2.8.0';
+  var APP_VERSION = '2.8.1';
   var CFG = window.LS_CONFIG || {};
   var API_URL = String(CFG.API_URL || '').trim();
   var SESSION_KEY = 'ls_session', LASTWAY_KEY = 'ls_lastWay';
@@ -152,7 +152,11 @@
     S.session = loadSession();
     var saved = S.session && S.session.token && !S.next ? cget('boot') : null;
     if (saved && (!saved.perms || !saved.perms.length)) saved = null;   // "Outreach only" people go straight on to the Outreach Tracker
-    if (saved) { S.boot = saved; S.bootSaved = true; route(); loadBoot(true); }   // open at once with the saved copy
+    if (saved) {   // open at once with the saved copy, as soon as every part of the app (meetings.js too) has loaded
+      S.boot = saved; S.bootSaved = true;
+      var go = function () { route(); loadBoot(true); };
+      if (document.readyState === 'complete') go(); else window.addEventListener('load', go, { once: true });
+    }
     else if (S.session && S.session.token) loadBoot(); else showSignIn();
     window.addEventListener('hashchange', route);
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
