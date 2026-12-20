@@ -887,6 +887,10 @@
       head = '<div class="card"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><h2>' + esc(z.topic) + '</h2><p class="sub">' + esc(zoomWhen(z)) + '</p>' +
         '<p class="sub">Zoom meeting ID ' + esc(String(z.id).replace(/(\d{3})(\d{4})(\d+)/, '$1 $2 $3')) + (z.passcode ? ' · passcode ' + esc(z.passcode) : '') + '</p></div>' +
         '<span class="pill ' + (d.done === d.venues.length && d.venues.length ? 'g' : 'a') + '">' + d.done + ' of ' + d.venues.length + ' venues</span></div>' +
+        (d.canSetUp ? (z.branded
+          ? '<div class="state ok" style="margin-top:10px">✓ Logo and banner added in Zoom. Field leaders can send the venue links. <button class="linkbtn" data-act="zoomBrand" data-id="' + esc(mid) + '" data-v="0">Undo</button></div>'
+          : '<div class="state warn" style="margin-top:10px"><b>First: add the logo and banner in Zoom</b><p style="margin:4px 0 8px;font-size:13px">Zoom does not let apps do this, so it is done once by hand: open the meeting in Zoom, tab <b>Branding</b>, upload the <b>Banner</b> and the <b>Logo</b>, save. The logo then also shows in the emails that carry the venue links. Field leaders see their task on Home after you tick Done.</p>' +
+            '<div class="acts" style="margin:0"><a class="btn soft mini" target="_blank" rel="noopener" href="' + esc(z.editUrl) + '">Open in Zoom</a><button class="btn mini" data-act="zoomBrand" data-id="' + esc(mid) + '" data-v="1">' + I.check + 'Branding done</button></div></div>') : '') +
         (d.canSetUp ? '<details class="more"><summary>Change time or title</summary>' + zoomFields(z) + '<div class="acts"><button class="btn soft" data-act="zoomCreate" data-id="' + esc(mid) + '">Save in Zoom</button><button class="btn ghost" data-act="zoomUnlink" data-id="' + esc(mid) + '">Stop using this Zoom meeting</button></div></details>' : '') +
         '<p class="help" style="margin-top:8px">Each venue gets its own link, which Zoom emails to the address given. A link works on one device at a time, so use it on the venue\'s screen. In Zoom the venue shows as “center + venue”.</p>' +
         (d.canSetUp ? '<p class="help">Only venue links get in: anyone who registers on Zoom\'s own page waits for your approval, and the waiting room is on.</p>' +
@@ -897,7 +901,7 @@
       var st = l ? '<span class="pill g">✓ Link sent</span>' : d.zoom ? '<span class="pill a">To do</span>' : '';
       var body = '';
       if (l) {
-        var msg = 'Zoom link for ' + m.short + ' (' + v.venue + '):\n' + l.joinUrl + (d.zoom ? '\n' + zoomWhen(d.zoom) : '');
+        var msg = '*LivingSeed · ' + m.name + '*\nZoom link for ' + v.venue + (v.center && v.center !== v.venue ? ' (' + v.center + ')' : '') + ':\n' + l.joinUrl + (d.zoom ? '\n' + zoomWhen(d.zoom) : '') + '\nThis link is for this venue only and works on one device at a time.';
         body += '<p class="sub" style="margin-top:6px">Sent to <b>' + esc(l.email) + '</b>' + (l.by ? ' by ' + esc(l.by) : '') + '</p>' +
           '<div class="zlink"><input readonly value="' + esc(l.joinUrl) + '"><button class="btn soft mini" data-act="zoomCopy" data-v="' + esc(l.joinUrl) + '">Copy</button>' +
           '<a class="btn soft mini" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(msg) + '">WhatsApp</a></div>';
@@ -909,7 +913,8 @@
           '<label class="l">Email that receives the link</label><input class="zEmail" type="email" inputmode="email" value="' + esc(l ? l.email : '') + '" placeholder="name@gmail.com">' +
           '<button class="btn" style="margin-top:10px" data-act="zoomLink" data-v="' + esc(v.venueId) + '">' + (l ? 'Save and send' : 'Create link') + '</button></div>' +
           (l ? '<div class="acts" style="margin-top:8px"><button class="btn ghost mini" data-act="zoomAgain" data-v="' + esc(v.venueId) + '" data-e="' + esc(l.email) + '">Send again</button><button class="btn ghost mini" data-act="zoomEdit" data-v="' + esc(v.venueId) + '">Change email or name</button><button class="btn ghost mini danger-t" data-act="zoomCancelLink" data-v="' + esc(v.venueId) + '">Cancel link</button></div>' : '');
-      } else if (!l && d.zoom) body += '<p class="sub" style="margin-top:6px">The field leader fills this in.</p>';
+      } else if (!l && d.zoom && !d.zoom.branded && !d.canSetUp) body += '<p class="sub" style="margin-top:6px">National is still adding the logo and banner in Zoom. You can fill this in when it is ready; it will show on your Home screen.</p>';
+      else if (!l && d.zoom) body += '<p class="sub" style="margin-top:6px">The field leader fills this in.</p>';
       return '<div class="card zven"><div class="pltop"><div style="min-width:0"><b>' + esc(v.venue) + '</b><div class="sub" style="font-size:12.5px">' + esc([v.center, v.field].filter(Boolean).join(' · ')) + '</div></div>' + st + '</div>' + body + '</div>';
     }).join('');
     view(head + (d.venues.length ? '<div class="group-h">Venues</div>' + list : (d.zoom ? '<div class="hint">No venues for you here.</div>' : '')));
@@ -927,6 +932,10 @@
       return api('zoomUnlink', el.dataset.id).then(function () { toast('Done'); L.route(); }).catch(function (e) { toast(e.message, true); });
     }
     if (act === 'zoomEdit') { var f = document.querySelector('.zform[data-v="' + el.dataset.v + '"]'); f.hidden = !f.hidden; if (!f.hidden) f.querySelector('.zEmail').focus(); return; }
+    if (act === 'zoomBrand') {
+      busy(el, true, '…');
+      return api('zoomBrand', el.dataset.id, el.dataset.v === '1').then(function () { toast(el.dataset.v === '1' ? 'Done: field leaders can now send the venue links' : 'Branding marked not done'); L.route(); }).catch(function (e) { busy(el, false); toast(e.message, true); });
+    }
     if (act === 'zoomWaiting') return zoomWaitingView(el.dataset.id, el);
     if (act === 'zoomJoined') return zoomJoinedView(el.dataset.id, el);
     if (act === 'zoomDecide') {
@@ -1202,7 +1211,7 @@
         busy(el, true, 'Removing…');
         return api('demoRemove').then(function () { toast('Demo data removed'); M.repSeries = ''; location.hash = '#/reports'; L.route(); })
           .catch(function (x) { busy(el, false); toast(x.message, true); });
-      case 'zoomWaiting': case 'zoomJoined': case 'zoomDecide':
+      case 'zoomWaiting': case 'zoomJoined': case 'zoomDecide': case 'zoomBrand':
       case 'zoomCreate': case 'zoomUnlink': case 'zoomEdit': case 'zoomCopy': case 'zoomLink': case 'zoomAgain': case 'zoomCancelLink': return zoomAct(act, el);
       case 'repMode':
         L.sset('ls_repview', repMode() === 'bars' ? 'table' : 'bars'); M.keepScroll = true;
