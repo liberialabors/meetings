@@ -336,12 +336,15 @@
       busy(btn, true);
       var zw = !m && $('mZoom') && $('mZoom').checked && S.boot.zoomReady ? readZoomFields() : null;
       if (zw && !zw.zoomId && !zw.start) { var sd = $('mStart').value; if (sd) zw.start = sd + 'T09:00'; else return toast('Give the Zoom start date and time, or the meeting dates.', true); }
-      api('meetingSave', p).then(function (r) {
+      (zw ? zoomOverlapOk(zw) : Promise.resolve(true)).then(function (go) {
+        if (!go) { busy(btn, false); throw { quiet: true }; }
+        return api('meetingSave', p);
+      }).then(function (r) {
         if (!zw) return r;
         busy(btn, true, 'Creating the Zoom meeting…');
         return api('zoomSave', r.id, zw).then(function () { toast('Meeting and Zoom created'); return r; }, function (e) { toast('Meeting created, but Zoom: ' + e.message, true); return r; });
       }).then(function (r) { L.closeSheet(); if (!zw) toast(m ? 'Saved' : 'Meeting created'); M.meetings = null; location.hash = zw ? '#/zoom/' + r.id : '#/meeting/' + r.id; L.route(); })
-        .catch(function (e) { busy(btn, false); toast(e.message, true); });
+        .catch(function (e) { busy(btn, false); if (!e.quiet) toast(e.message, true); });
     };
   }
 
@@ -856,6 +859,15 @@
       '<label class="l" for="zTopic">Title in Zoom <span class="sub">(optional)</span></label><input id="zTopic" value="' + esc(z.topic || '') + '" placeholder="The meeting name">' +
       (z.id ? '' : '<details class="more"><summary>I already have the Zoom meeting</summary><label class="l" for="zId">Zoom meeting ID</label><input id="zId" inputmode="numeric" placeholder="e.g. 812 3456 7890"><p class="help">Registration is switched on for it, so each venue can get its own link.</p></details>');
   }
+  /** Warns when another Zoom meeting is within an hour before or after (one Zoom host runs one meeting at a time). */
+  function zoomOverlapOk(p, meetingId) {
+    if (!p.start || p.zoomId) return Promise.resolve(true);
+    return api('zoomConflicts', p.start, p.duration || 180, meetingId || '').then(function (list) {
+      if (!list.length) return true;
+      return confirm('Careful: ' + list.map(function (x) { return '“' + x.topic + '” on ' + zoomWhen(x); }).join(', and ') +
+        ' is within an hour of this Zoom meeting. One Zoom account hosts one meeting at a time, so they would clash.\n\nCreate it anyway?');
+    }).catch(function () { return true; });
+  }
   function readZoomFields() {
     var id = $('zId') ? $('zId').value.trim() : '';
     return id ? { zoomId: id } : { start: $('zStart').value, duration: Number($('zDur').value), topic: $('zTopic').value.trim() };
@@ -925,7 +937,10 @@
       var p = readZoomFields();
       if (!p.zoomId && !p.start) return toast('Give the start date and time.', true);
       busy(el, true, 'Talking to Zoom…');
-      return api('zoomSave', el.dataset.id, p).then(function () { toast('Zoom meeting ready'); L.route(); }).catch(function (e) { busy(el, false); toast(e.message, true); });
+      return zoomOverlapOk(p, el.dataset.id).then(function (go) {
+        if (!go) return busy(el, false);
+        return api('zoomSave', el.dataset.id, p).then(function () { toast('Zoom meeting ready'); L.route(); });
+      }).catch(function (e) { busy(el, false); toast(e.message, true); });
     }
     if (act === 'zoomUnlink') {
       if (!confirm('Stop using this Zoom meeting here? It stays in your Zoom account; the venue links are no longer shown.')) return;
