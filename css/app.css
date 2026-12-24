@@ -265,3 +265,4 @@ details.more summary::-webkit-details-marker{display:none}
 .zlink{display:flex;gap:6px;margin-top:8px}.zlink input{flex:1;min-width:0;font-size:13px}
 .danger-t{color:var(--red)!important}
 .zsend{margin-top:10px}.zpform{margin-top:6px}.zpform .acts,.zform .acts{flex-wrap:wrap}
+.zarow{margin-top:8px;padding:0;overflow:hidden}.zahead{display:flex;gap:10px;align-items:flex-start;width:100%;padding:12px 14px;background:none;border:0;font:inherit;color:inherit;cursor:pointer}.zadet{padding:0 14px 12px;border-top:1px solid var(--line,#e5e7eb)}.zadet .zlink{margin-top:10px}.zaform{margin-top:8px}
