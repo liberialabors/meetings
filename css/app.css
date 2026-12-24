@@ -264,3 +264,4 @@ details.more summary::-webkit-details-marker{display:none}
 .zven{margin-top:10px}
 .zlink{display:flex;gap:6px;margin-top:8px}.zlink input{flex:1;min-width:0;font-size:13px}
 .danger-t{color:var(--red)!important}
+.zsend{margin-top:10px}.zpform{margin-top:6px}.zpform .acts,.zform .acts{flex-wrap:wrap}
