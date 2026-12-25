@@ -1141,7 +1141,13 @@
       return api('zoomDecide', el.dataset.id, el.dataset.r, el.dataset.e, yes).then(function () { toast(yes ? 'Approved: Zoom emails them the link' : 'Rejected'); zoomWaitingView(el.dataset.id, document.querySelector('[data-act=zoomWaiting]')); })
         .catch(function (e) { busy(el, false); toast(e.message, true); });
     }
-    if (act === 'zoomCopy') { var done = function () { toast('Link copied'); }; if (navigator.clipboard) navigator.clipboard.writeText(el.dataset.v).then(done, done); return; }
+    if (act === 'zoomCopy') {   // 2.13: never "copied" when nothing was; fall back where the phone refuses
+      var tv = String(el.dataset.v || '');
+      if (!tv) { toast('There is no link to copy yet. Open the page again in a moment.', true); return; }
+      var fb = function () { var ta = document.createElement('textarea'); ta.value = tv; ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.appendChild(ta); ta.select(); var okc = false; try { okc = document.execCommand('copy'); } catch (e) {} ta.remove(); okc ? toast('Link copied') : prompt('Copy this link:', tv); };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(tv).then(function () { toast('Link copied'); }, fb); else fb();
+      return;
+    }
     if (act === 'zoomLink' || act === 'zoomAgain') {
       var box = document.querySelector('.zform[data-v="' + el.dataset.v + '"]');
       var p2 = { first: box.querySelector('.zFirst').value.trim(), last: box.querySelector('.zLast').value.trim(), email: act === 'zoomAgain' ? el.dataset.e : box.querySelector('.zEmail').value.trim() };
