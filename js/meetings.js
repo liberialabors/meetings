@@ -36,7 +36,7 @@
     ['MEETING_OPEN', 'Opened a meeting'], ['MEETING_CLOSED', 'Closed a meeting'], ['MEETING_DRAFT', 'Set a meeting back to draft'], ['PERSON_ADD', 'Added a new person'],
     ['PERSON_EDIT', 'Changed a person'], ['REG_ADD', 'Registered'], ['REG_EDIT', 'Changed a registration'], ['REG_UNDO', 'Undid a registration'],
     ['DECTYPE_ADD', 'Added a decision type'], ['DECTYPE_EDIT', 'Changed a decision type'], ['DUP_FLAG', 'Flagged a duplicate'], ['DUP_DIFFERENT', 'Marked as different people'],
-    ['MERGE', 'Merged two people'], ['UNMERGE', 'Undid a merge'], ['IMPORT', 'Imported a meeting'], ['EXPORT', 'Downloaded Excel'], ['DEMO_ADD', 'Added demo data'], ['DEMO_REMOVE', 'Removed demo data']].forEach(function (x) { A[x[0]] = x[1]; });
+    ['MERGE', 'Merged two people'], ['UNMERGE', 'Undid a merge'], ['IMPORT', 'Imported a meeting'], ['EXPORT', 'Downloaded Excel'], ['DEMO_ADD', 'Added demo data'], ['DEMO_REMOVE', 'Removed demo data'], ['REC_OPEN', 'Opened a Zoom recording']].forEach(function (x) { A[x[0]] = x[1]; });
 
   /* ================= shared helpers ================= */
   function setTitle(t) { var h = $('topTitle'); if (h) h.textContent = t; }
@@ -220,7 +220,8 @@
         (notOnTeam ? '<div class="state warn" style="margin-top:12px">You are not on the team for this meeting. Your Center Leader chooses who works the check-in.</div>' : '') +
         '<div class="acts">' + acts.join('') + '</div>' +
         (m.status === 'draft' && has('meetings.open') ? '<p class="help" style="margin-top:10px">Registrars see the meeting once it is open.</p>' : '') +
-        '<div id="mExtra"></div>');
+        '<div id="mRec"></div><div id="mExtra"></div>');
+      if (S.boot.zoomRec && String(m.id).indexOf('DEMO-') !== 0) recLoad(m.id, 'mRec', false);
       if (L.afterMeeting) L.afterMeeting(m);
     });
   };
@@ -872,8 +873,56 @@
     var id = $('zId') ? $('zId').value.trim() : '';
     return id ? { zoomId: id } : { start: $('zStart').value, duration: Number($('zDur').value), topic: $('zTopic').value.trim() };
   }
+  /* ---------- 2.14: the Zoom cloud recording (Super Admin, National Coordinator, Admin) ---------- */
+  function recSize(n) { n = Number(n || 0); return n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n >= 1048576 ? Math.round(n / 1048576) + ' MB' : ''; }
+  function recWhen(iso) { var d = new Date(iso); return isNaN(d.getTime()) ? '' : d.toLocaleString('en-GB', { timeZone: 'Africa/Monrovia', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
+  function recCard(mid, r, err) {
+    var head = '<div class="card rec"><div class="rec-h"><span class="ic">' + I.video + '</span><b style="flex:1">Recording</b>';
+    if (err) return head + '</div><div class="state warn" style="margin-top:8px">' + esc(err) + '</div><div class="acts"><button class="btn soft mini" data-act="recCheck" data-id="' + esc(mid) + '">Check now</button></div></div>';
+    if (!r || r.zoom === false) return '';
+    if (r.state === 'ready') {
+      return head + '<span class="pill g">Ready</span></div>' +
+        '<p class="sub" style="margin-top:6px">' + esc([r.parts > 1 ? r.parts + ' parts' : '1 part', r.minutes ? (r.minutes >= 60 ? Math.floor(r.minutes / 60) + ' h ' + (r.minutes % 60) + ' min' : r.minutes + ' min') : '', recSize(r.size), r.found ? 'ready ' + recWhen(r.found) : ''].filter(Boolean).join(' · ')) + '</p>' +
+        '<div class="acts"><a class="btn mini" target="_blank" rel="noopener" href="' + esc(r.url) + '" data-act="recOpen" data-id="' + esc(mid) + '">' + I.video + 'Watch</a>' +
+        (r.passcode ? '<span class="rec-pc">Passcode <b>' + esc(r.passcode) + '</b></span><button class="btn soft mini" data-act="zoomCopy" data-t="Passcode copied" data-v="' + esc(r.passcode) + '">Copy passcode</button>' : '') +
+        '<button class="btn ghost mini" data-act="zoomCopy" data-v="' + esc(r.url) + '">Copy link</button></div>' +
+        '<p class="help">Only the Super Admin, National Coordinator and Admin see this. The video stays on Zoom.</p></div>';
+    }
+    var msg = r.state === 'processing' ? 'Zoom is still preparing the recording' + (r.parts ? ' (' + r.parts + ' part' + (r.parts > 1 ? 's' : '') + ')' : '') + '. This can take a while after recording stops; it shows here when ready.'
+      : 'No recording yet. In Zoom, the host records the part wanted with <b>Record ▸ Record to the Cloud</b> (not “on this computer”). It shows here once Zoom has prepared it.';
+    return head + (r.state === 'processing' ? '<span class="pill a">Preparing</span>' : '<span class="pill">None yet</span>') + '</div><p class="sub" style="margin-top:6px">' + msg + '</p>' +
+      '<div class="acts"><button class="btn soft mini" data-act="recCheck" data-id="' + esc(mid) + '">Check now</button>' + (r.checked ? '<span class="sub" style="align-self:center;font-size:12px">Checked ' + esc(recWhen(r.checked)) + '</span>' : '') + '</div></div>';
+  }
+  function recLoad(mid, boxId, now, btn) {
+    var box = $(boxId); if (!box) return;
+    if (btn) busy(btn, true, 'Asking Zoom…');
+    S.quietCall = !btn;
+    api('zoomRecording', mid, !!now).then(function (r) { if (r.state === 'ready' && !(M.recList || []).some(function (x) { return x.meetingId === mid && x.state === 'ready'; })) M.recAt = 0; var b = $(boxId); if (b) b.innerHTML = recCard(mid, r); if (btn && r.state !== 'ready') toast(r.state === 'processing' ? 'Zoom is still preparing it' : 'No recording yet'); })
+      .catch(function (e) { var b = $(boxId); if (b) b.innerHTML = recCard(mid, null, e.message); });
+  }
+  M.recAt = 0;
+  function recHome() {
+    if (!S.boot || !S.boot.zoomRec) return;
+    var paint = function (list) {
+      var el = $('hRec'); if (!el) return;
+      el.innerHTML = (list || []).filter(function (r) { return r.state === 'ready'; }).map(function (r) {
+        return '<a class="card ztodo rec-note" href="#/meeting/' + esc(r.meetingId) + '"><span class="ic">' + I.video + '</span><div style="flex:1;min-width:0"><b>' + esc(r.meeting) + ' recording is ready</b><p class="sub">' +
+          esc([r.parts > 1 ? r.parts + ' parts' : '', r.minutes ? r.minutes + ' min' : '', r.found ? recWhen(r.found) : ''].filter(Boolean).join(' · ')) + '</p></div><span class="pill g">Watch</span></a>';
+      }).join('');
+    };
+    if (M.recList && Date.now() - M.recAt < 120000) return setTimeout(function () { paint(M.recList); }, 0);
+    S.quietCall = true;
+    api('zoomRecRecent').then(function (list) { M.recList = list; M.recAt = Date.now(); paint(list); }).catch(function () {});
+  }
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-act=recOpen],[data-act=recCheck]'); if (!el) return;
+    if (el.dataset.act === 'recOpen') { S.quietCall = true; api('zoomRecOpened', el.dataset.id).catch(function () {}); return; }   // the link opens by itself
+    var box = el.closest('#mRec') ? 'mRec' : el.closest('#zRec') ? 'zRec' : 'mRec';
+    recLoad(el.dataset.id, box, true, el);
+  });
   L.homeTop = function (b) {
-    return (b.zoomTodo || []).filter(function (t) { return t.done < t.venues; }).map(function (t) {
+    if (b.zoomRec) setTimeout(recHome, 0);
+    return (b.zoomRec ? '<div id="hRec"></div>' : '') + (b.zoomTodo || []).filter(function (t) { return t.done < t.venues; }).map(function (t) {
       return '<a class="card ztodo" href="#/zoom/' + esc(t.meetingId) + '"><span class="ic">' + I.video + '</span><div style="flex:1;min-width:0"><b>Zoom links for ' + esc(t.name) + '</b><p class="sub">' + t.done + ' of ' + t.venues + ' venue' + (t.venues === 1 ? '' : 's') + ' done. Fill in the email for each venue.</p></div><span class="pill a">' + (t.venues - t.done) + ' to do</span></a>';
     }).join('');
   };
@@ -943,7 +992,9 @@
       else if (!l && d.zoom) body += '<p class="sub" style="margin-top:6px">The field leader fills this in.</p>';
       return '<div class="card zven"><div class="pltop"><div style="min-width:0"><b>' + esc(v.venue) + '</b><div class="sub" style="font-size:12.5px">' + esc([v.center, v.field].filter(Boolean).join(' · ')) + '</div></div>' + st + '</div>' + body + '</div>';
     }).join('');
+    if (d.zoom && S.boot.zoomRec) head += '<div id="zRec"></div>';
     view(head + (d.people ? zoomPeopleHTML(mid, d, m) : '') + (d.venues.length ? '<div class="group-h">Venues</div>' + list : (d.zoom ? '<div class="hint">No venues for you here.</div>' : '')));
+    if (d.zoom && S.boot.zoomRec) recLoad(mid, 'zRec', false);
   }
   /* ---- 2.11: All links: one list of every link of a meeting, by permission ---- */
   var ZA_ST = { sent: ['Link sent', 'g'], zoom: ['Approved on Zoom\'s page', 'g'], saved: ['Not sent yet', 'b'], waiting: ['Waiting for approval', 'a'] };
@@ -1144,8 +1195,8 @@
     if (act === 'zoomCopy') {   // 2.13: never "copied" when nothing was; fall back where the phone refuses
       var tv = String(el.dataset.v || '');
       if (!tv) { toast('There is no link to copy yet. Open the page again in a moment.', true); return; }
-      var fb = function () { var ta = document.createElement('textarea'); ta.value = tv; ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.appendChild(ta); ta.select(); var okc = false; try { okc = document.execCommand('copy'); } catch (e) {} ta.remove(); okc ? toast('Link copied') : prompt('Copy this link:', tv); };
-      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(tv).then(function () { toast('Link copied'); }, fb); else fb();
+      var fb = function () { var ta = document.createElement('textarea'); ta.value = tv; ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.appendChild(ta); ta.select(); var okc = false; try { okc = document.execCommand('copy'); } catch (e) {} ta.remove(); okc ? toast(el.dataset.t || 'Link copied') : prompt('Copy this:', tv); };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(tv).then(function () { toast(el.dataset.t || 'Link copied'); }, fb); else fb();
       return;
     }
     if (act === 'zoomLink' || act === 'zoomAgain') {
