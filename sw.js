@@ -1,6 +1,6 @@
 // Keeps the app's own files on the phone so it opens at once. Data always comes live from the server.
 // Change VERSION whenever index.html, css or js change, so phones pick up the new version.
-const VERSION = 'ls-meetings-2.14.2';
+const VERSION = 'ls-meetings-2.14.3';
 const FILES = ['./', './index.html', './config.js', './css/app.css', './js/app.js', './js/meetings.js', './js/teamself.js', './register.html', './js/register.js', './manifest.webmanifest', './img/logo.webp',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });

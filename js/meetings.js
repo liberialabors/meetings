@@ -880,6 +880,7 @@
     var head = '<div class="card rec"><div class="rec-h"><span class="ic">' + I.video + '</span><b style="flex:1">Recording</b>';
     if (err) return head + '</div><div class="state warn" style="margin-top:8px">' + esc(err) + '</div><div class="acts"><button class="btn soft mini" data-act="recCheck" data-id="' + esc(mid) + '">Check now</button></div></div>';
     if (!r || r.zoom === false) return '';
+    var oldServer = r.state === 'ready' && !('watch' in r) ? '<div class="state bad" style="margin-top:8px;font-size:13px"><b>The LivingSeed server is not updated yet</b>, so the passcode shows wrong and Watch asks for it. In the LivingSeed Meetings Apps Script: paste the new Code.gs and Meetings.gs, then <b>Deploy ▸ Manage deployments ▸ Edit (pencil) ▸ Version: New version ▸ Deploy</b>. Account shows “Server 2.14.3” when it is done.</div>' : '';
     if (r.state === 'ready') {
       var all = '*' + (r.meeting || 'Meeting') + ' · Zoom recording*\n' + r.url + (r.passcode ? '\nPasscode: ' + r.passcode : '');
       var line = function (label, val, cls) {
@@ -888,7 +889,7 @@
       };
       return head + '<span class="pill g">Ready</span></div>' +
         '<p class="sub" style="margin-top:6px">' + esc([r.parts > 1 ? r.parts + ' parts' : '1 part', r.minutes ? (r.minutes >= 60 ? Math.floor(r.minutes / 60) + ' h ' + (r.minutes % 60) + ' min' : r.minutes + ' min') : '', recSize(r.size), r.found ? 'ready ' + recWhen(r.found) : ''].filter(Boolean).join(' · ')) + '</p>' +
-        '<a class="btn wide" style="margin-top:10px" target="_blank" rel="noopener" href="' + esc(r.watch || r.url) + '" data-act="recOpen" data-id="' + esc(mid) + '">' + I.video + 'Watch the recording</a>' +
+        oldServer + '<a class="btn wide" style="margin-top:10px" target="_blank" rel="noopener" href="' + esc(r.watch || r.url) + '" data-act="recOpen" data-id="' + esc(mid) + '" data-pc="' + esc(r.passcode && r.passcode.length <= 20 ? r.passcode : '') + '">' + I.video + 'Watch the recording</a>' +
         line('Link', r.url, ' url') + (r.passcode ? line('Passcode', r.passcode, ' pc') : '') +
         '<button class="btn soft wide" style="margin-top:10px" data-act="recShare" data-v="' + esc(all) + '">Share link and passcode</button>' +
         (r.download ? '<p class="help">✓ People who watch can also download it from Zoom\'s page.</p>' : r.downloadNote ? '<div class="state warn" style="margin-top:10px;font-size:13px">' + esc(r.downloadNote) + '</div>' : '') +
@@ -928,7 +929,10 @@
       else window.open('https://wa.me/?text=' + encodeURIComponent(tx), '_blank', 'noopener');
       return;
     }
-    if (el.dataset.act === 'recOpen') { S.quietCall = true; api('zoomRecOpened', el.dataset.id).catch(function () {}); return; }   // the link opens by itself
+    if (el.dataset.act === 'recOpen') {   // the link opens by itself; the passcode is copied too, in case Zoom still asks for it
+      if (el.dataset.pc && navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(el.dataset.pc).then(function () { toast('Passcode copied: paste it if Zoom asks'); }, function () {});
+      S.quietCall = true; api('zoomRecOpened', el.dataset.id).catch(function () {}); return;
+    }
     var box = el.closest('#mRec') ? 'mRec' : el.closest('#zRec') ? 'zRec' : 'mRec';
     recLoad(el.dataset.id, box, true, el);
   });
