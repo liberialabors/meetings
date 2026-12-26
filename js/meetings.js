@@ -881,12 +881,18 @@
     if (err) return head + '</div><div class="state warn" style="margin-top:8px">' + esc(err) + '</div><div class="acts"><button class="btn soft mini" data-act="recCheck" data-id="' + esc(mid) + '">Check now</button></div></div>';
     if (!r || r.zoom === false) return '';
     if (r.state === 'ready') {
+      var all = '*' + (r.meeting || 'Meeting') + ' · Zoom recording*\n' + r.url + (r.passcode ? '\nPasscode: ' + r.passcode : '');
+      var line = function (label, val, cls) {
+        return '<div class="rec-item"><div style="min-width:0;flex:1"><span class="l">' + label + '</span><div class="rec-v' + (cls || '') + '">' + esc(val) + '</div></div>' +
+          '<button class="btn soft mini" data-act="zoomCopy" data-t="' + label + ' copied" data-v="' + esc(val) + '">Copy</button></div>';
+      };
       return head + '<span class="pill g">Ready</span></div>' +
         '<p class="sub" style="margin-top:6px">' + esc([r.parts > 1 ? r.parts + ' parts' : '1 part', r.minutes ? (r.minutes >= 60 ? Math.floor(r.minutes / 60) + ' h ' + (r.minutes % 60) + ' min' : r.minutes + ' min') : '', recSize(r.size), r.found ? 'ready ' + recWhen(r.found) : ''].filter(Boolean).join(' · ')) + '</p>' +
-        '<div class="acts"><a class="btn mini" target="_blank" rel="noopener" href="' + esc(r.url) + '" data-act="recOpen" data-id="' + esc(mid) + '">' + I.video + 'Watch</a>' +
-        (r.passcode ? '<span class="rec-pc">Passcode <b>' + esc(r.passcode) + '</b></span><button class="btn soft mini" data-act="zoomCopy" data-t="Passcode copied" data-v="' + esc(r.passcode) + '">Copy passcode</button>' : '') +
-        '<button class="btn ghost mini" data-act="zoomCopy" data-v="' + esc(r.url) + '">Copy link</button></div>' +
-        '<p class="help">Only the Super Admin, National Coordinator and Admin see this. The video stays on Zoom.</p></div>';
+        '<a class="btn wide" style="margin-top:10px" target="_blank" rel="noopener" href="' + esc(r.watch || r.url) + '" data-act="recOpen" data-id="' + esc(mid) + '">' + I.video + 'Watch the recording</a>' +
+        line('Link', r.url, ' url') + (r.passcode ? line('Passcode', r.passcode, ' pc') : '') +
+        '<button class="btn soft wide" style="margin-top:10px" data-act="recShare" data-v="' + esc(all) + '">Share link and passcode</button>' +
+        (r.download ? '<p class="help">✓ People who watch can also download it from Zoom\'s page.</p>' : r.downloadNote ? '<div class="state warn" style="margin-top:10px;font-size:13px">' + esc(r.downloadNote) + '</div>' : '') +
+        '<p class="help">Watch opens it here without typing the passcode. Only the Super Admin, National Coordinator and Admin see this card. The video stays on Zoom.</p></div>';
     }
     var msg = r.state === 'processing' ? 'Zoom is still preparing the recording' + (r.parts ? ' (' + r.parts + ' part' + (r.parts > 1 ? 's' : '') + ')' : '') + '. This can take a while after recording stops; it shows here when ready.'
       : 'No recording yet. In Zoom, the host records the part wanted with <b>Record ▸ Record to the Cloud</b> (not “on this computer”). It shows here once Zoom has prepared it.';
@@ -915,7 +921,13 @@
     api('zoomRecRecent').then(function (list) { M.recList = list; M.recAt = Date.now(); paint(list); }).catch(function () {});
   }
   document.addEventListener('click', function (e) {
-    var el = e.target.closest('[data-act=recOpen],[data-act=recCheck]'); if (!el) return;
+    var el = e.target.closest('[data-act=recOpen],[data-act=recCheck],[data-act=recShare]'); if (!el) return;
+    if (el.dataset.act === 'recShare') {
+      var tx = el.dataset.v;
+      if (navigator.share) navigator.share({ text: tx }).catch(function () {});
+      else window.open('https://wa.me/?text=' + encodeURIComponent(tx), '_blank', 'noopener');
+      return;
+    }
     if (el.dataset.act === 'recOpen') { S.quietCall = true; api('zoomRecOpened', el.dataset.id).catch(function () {}); return; }   // the link opens by itself
     var box = el.closest('#mRec') ? 'mRec' : el.closest('#zRec') ? 'zRec' : 'mRec';
     recLoad(el.dataset.id, box, true, el);

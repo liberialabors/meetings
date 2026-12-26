@@ -272,5 +272,9 @@ details.more summary::-webkit-details-marker{display:none}
 .rec-h { display: flex; align-items: center; gap: 10px; }
 .rec-h .ic { display: inline-grid; place-content: center; width: 34px; height: 34px; border-radius: 10px; background: #2d8cff; color: #fff; flex: none; }
 .rec-h .ic svg { width: 18px; height: 18px; }
-.rec-pc { align-self: center; font-size: 13.5px; }
-.rec-pc b { letter-spacing: .04em; }
+.rec-item { margin-top: 10px; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 12px; display: flex; align-items: center; gap: 10px; }
+.rec-item .l { display: block; font-size: 12px; font-weight: 700; color: var(--mute); text-transform: uppercase; letter-spacing: .04em; }
+.rec-v { margin-top: 2px; font-size: 14px; }
+.rec-v.url { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink2); }
+.rec-v.pc { font-size: 20px; font-weight: 800; letter-spacing: .06em; }
+.rec-b { display: flex; gap: 8px; }
