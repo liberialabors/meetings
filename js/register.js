@@ -25,21 +25,28 @@
     var qs = INFO.questions.map(function (x) {
       var lab = '<label class="l">' + esc(x.label) + (x.required ? '' : ' <span class="opt">(optional)</span>') + '</label>';
       if (x.type === 'choice' || x.type === 'multi') return '<div data-q="' + esc(x.id) + '">' + lab + chips('q', x.options, x.type === 'multi') + '</div>';
+      if (x.type === 'yesno') return '<div data-q="' + esc(x.id) + '">' + lab + chips('q', ['Yes', 'No'], false) + '</div>';
+      if (x.type === 'dropdown') return '<div data-q="' + esc(x.id) + '">' + lab + '<select><option value="">Choose…</option>' + x.options.map(function (o) { return '<option>' + esc(o) + '</option>'; }).join('') + '</select></div>';
+      if (x.type === 'paragraph') return '<div data-q="' + esc(x.id) + '">' + lab + '<textarea rows="3" maxlength="2000"></textarea></div>';
       return '<div data-q="' + esc(x.id) + '">' + lab + '<input type="' + (x.type === 'date' ? 'date' : x.type === 'number' ? 'number' : 'text') + '" maxlength="200"></div>';
     }).join('');
+    // 2.16: the meeting chooses which details it asks (older servers send nothing: everything, as before)
+    var FS = INFO.fieldState || {}, on = function (k) { return FS[k] !== 'off'; }, opt = function (k) { return FS[k] === 'req' ? '' : ' <span class="opt">(optional)</span>'; };
+    var phones = on('phone1') || on('phone2');
+    var field = function (k, html) { return on(k) ? html : ''; };
     frame('<h2>Register yourself</h2><p class="sub" style="margin-top:4px">' + esc([INFO.startDate, INFO.endDate && INFO.endDate !== INFO.startDate ? 'to ' + INFO.endDate : ''].filter(Boolean).join(' ')) +
       '. A leader confirms you.</p>' +
       '<label class="l">Where will you attend?</label><select id="fCenter"><option value="">Choose…</option>' + INFO.venues.map(function (v) { return '<option value="' + esc(v.id) + '">' + esc(v.name + (v.location ? ' · ' + v.location : '')) + '</option>'; }).join('') + '</select>' +
-      (INFO.titles.length ? '<label class="l">Title <span class="opt">(optional)</span></label>' + chips('title', INFO.titles) : '') +
-      input('fFirst', 'First name') + input('fMiddle', 'Middle name', 'text', false) +
+      (INFO.titles.length && on('title') ? '<label class="l">Title' + opt('title') + '</label>' + chips('title', INFO.titles) : '') +
+      input('fFirst', 'First name') + field('middle_name', input('fMiddle', 'Middle name', 'text', false)) +
       input('fLast', 'Last name') +
       '<label class="l">Gender</label>' + chips('gender', ['Male', 'Female']) +
-      '<div class="row2"><div>' + input('fP1', 'Phone (Orange)', 'tel', false, '0777 123 456') + '</div><div>' + input('fP2', 'Phone (Lonestar)', 'tel', false, '0886 123 456') + '</div></div>' +
-      '<p class="help">Give at least one phone number.</p>' +
-      input('fDob', 'Date of birth', 'date') +
-      '<label class="l">Marital status <span class="opt">(optional)</span></label>' + chips('marital', ['Single', 'Married', 'Widowed', 'Divorced']) +
-      input('fEmail', 'Email', 'email', true) + input('fPh', 'PH Code', 'text', true) +
-      input('fChurch', 'Church name and location') + input('fComm', 'City, town or community') +
+      (phones ? '<div class="row2">' + field('phone1', '<div>' + input('fP1', 'Phone (Orange)', 'tel', false, '0777 123 456') + '</div>') + field('phone2', '<div>' + input('fP2', 'Phone (Lonestar)', 'tel', false, '0886 123 456') + '</div>') + '</div>' +
+        '<p class="help">Give at least one phone number.</p>' : '') +
+      field('dob', input('fDob', 'Date of birth', 'date')) +
+      field('marital', '<label class="l">Marital status' + opt('marital') + '</label>' + chips('marital', ['Single', 'Married', 'Widowed', 'Divorced'])) +
+      field('email', input('fEmail', 'Email', 'email', FS.email !== 'req')) + field('ph_code', input('fPh', 'PH Code', 'text', FS.ph_code !== 'req')) +
+      field('church', input('fChurch', 'Church name and location')) + field('community', input('fComm', 'City, town or community')) +
       qs +
       '<div class="hp" aria-hidden="true"><label>Website<input id="fWeb" tabindex="-1" autocomplete="off"></label></div>' +
       '<p class="err" id="fErr" role="alert"></p>' +
@@ -67,14 +74,19 @@
     var answers = {}, miss = [];
     app.querySelectorAll('[data-q]').forEach(function (d) {
       var id = d.dataset.q, qq = INFO.questions.filter(function (x) { return x.id === id; })[0];
-      var v = d.querySelector('.chips') ? picked(d, 'q') : d.querySelector('input').value.trim();
-      if (qq.type === 'choice') v = v[0] || '';
+      var v = d.querySelector('.chips') ? picked(d, 'q') : (d.querySelector('select,textarea,input') || { value: '' }).value.trim();
+      if (qq.type === 'choice' || qq.type === 'yesno') v = v[0] || '';
       answers[id] = v;
       if (qq.required && (!v || (Array.isArray(v) && !v.length))) miss.push(qq.label);
     });
     if (!val('fCenter')) miss.unshift('Where you will attend');
     if (!person.first_name) miss.push('First name'); if (!person.last_name) miss.push('Last name');
-    if (!person.gender) miss.push('Gender'); if (!person.phone1 && !person.phone2) miss.push('A phone number');
+    if (!person.gender) miss.push('Gender');
+    var FS = INFO.fieldState || {};
+    if ((FS.phone1 !== 'off' || FS.phone2 !== 'off') && !person.phone1 && !person.phone2) miss.push('A phone number');
+    [['dob', 'Date of birth'], ['marital', 'Marital status'], ['email', 'Email'], ['ph_code', 'PH Code'], ['church', 'Church'], ['community', 'City, town or community'], ['middle_name', 'Middle name']]
+      .forEach(function (x) { if (FS[x[0]] === 'req' && !person[x[0]]) miss.push(x[1]); });
+    if (FS.title === 'req' && !picked(app, 'title')[0]) miss.push('Title');
     if (miss.length) { err.textContent = 'Please fill in: ' + miss.join(', ') + '.'; err.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
     err.textContent = ''; SENDING = true; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>Sending…';
     call('selfRegSubmit', [MID, KEY, { venueId: val('fCenter'), title: picked(app, 'title')[0] || '', person: person, answers: answers, website: val('fWeb') }]).then(function () {

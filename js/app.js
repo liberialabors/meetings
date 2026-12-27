@@ -1,7 +1,7 @@
 /* LivingSeed Meetings — app (phase 1: single login, team, roles, centers) */
 (function () {
   'use strict';
-  var APP_VERSION = '2.15.0';
+  var APP_VERSION = '2.16.1';
   var CFG = window.LS_CONFIG || {};
   var API_URL = String(CFG.API_URL || '').trim();
   var SESSION_KEY = 'ls_session', LASTWAY_KEY = 'ls_lastWay';
@@ -342,7 +342,7 @@
       '<div class="foot">App ' + APP_VERSION + ' · Server ' + esc(S.boot.version) + '</div></aside>' +
       '<div class="main"><header class="top"><div class="row">' +
       (r === 'home' ? '<img class="logo" src="img/logo.webp" alt="">' : '<a class="back" href="#/home" aria-label="Home">' + I.back + '</a>') +
-      '<div style="min-width:0"><h1 id="topTitle">' + esc(r === 'home' ? S.boot.orgName : (TITLES[r] || '')) + '</h1><p>' + esc(me.roleName) + (me.national ? '' : ' · ' + esc(myPlace())) + '</p></div>' +
+      '<div class="ttl"><h1 id="topTitle">' + esc(r === 'home' ? S.boot.orgName : (TITLES[r] || '')) + '</h1><p id="topSub">' + esc(me.roleName) + (me.national ? '' : ' · ' + esc(myPlace())) + '</p></div>' +
       '<a class="chip-me" href="#/account">' + esc(me.name) + '</a></div></header>' +
       '<div class="wrap" id="view"><div class="hint"><span class="spin dark"></span> Loading…</div></div></div></div>' +
       '<nav class="bottom">' + bottom.map(function (x) { return '<a href="#/' + x.r + '" class="' + (x.r === r ? 'on' : '') + '">' + x.i + x.l + '</a>'; }).join('') + '</nav>';
@@ -363,18 +363,26 @@
     var tile = function (href, icon, title, sub, soon) {
       return '<' + (soon ? 'div' : 'a href="' + href + '"') + ' class="tile' + (soon ? ' soon' : '') + '"><span class="ic">' + icon + '</span><b>' + title + '</b><span>' + sub + '</span></' + (soon ? 'div' : 'a') + '>';
     };
-    var tiles = window.LS.homeTiles ? window.LS.homeTiles(b, tile) : [];
-    if (me.outreach && me.outreachUrl) tiles.push(tile(esc(me.outreachUrl), I.outreach, 'Outreach Tracker', me.outreach === 'Admin' ? 'You are an Admin there' : 'Programs, centers, children', false));
-    if (c.team) tiles.push(tile('#/team', I.team, 'Team', canAddUsers() ? 'Add people, roles, PINs' : 'See the team'));
-    tiles.push(tile('#/centers', I.centers, 'Centers', c.manageCenters ? 'The list of centers' : (me.national ? 'All centers' : 'Your center')));
-    if (c.roles) tiles.push(tile('#/roles', I.roles, 'Roles', 'Create roles, tick permissions'));
-    if (c.activity) tiles.push(tile('#/activity', I.activity, 'Activity', 'Who did what, when'));
-    tiles.push(tile('#/account', I.account, 'Account', 'PIN, sign out'));
+    /* 2.16.1: daily work first, setup last. */
+    var T = {};
+    (window.LS.homeTiles ? window.LS.homeTiles(b, tile) : []).forEach(function (x) { if (Array.isArray(x)) T[x[0]] = x[1]; });
+    if (me.outreach && me.outreachUrl) T.outreach = tile(esc(me.outreachUrl), I.outreach, 'Outreach Tracker', me.outreach === 'Admin' ? 'You are an Admin there' : 'Programs, centers, children', false);
+    if (c.team) T.team = tile('#/team', I.team, 'Team', canAddUsers() ? 'Add people, roles, PINs' : 'See the team');
+    T.centers = tile('#/centers', I.centers, 'Centers', c.manageCenters ? 'The list of centers' : (me.national ? 'All centers' : 'Your center'));
+    if (c.roles) T.roles = tile('#/roles', I.roles, 'Roles', 'Create roles, tick permissions');
+    if (c.activity) T.activity = tile('#/activity', I.activity, 'Activity', 'Who did what, when');
+    T.account = tile('#/account', I.account, 'Account', 'PIN, sign out');
+    var pick = function (keys) { return keys.filter(function (k) { return T[k]; }).map(function (k) { return T[k]; }); };
+    var daily = pick(['meetings', 'people', 'reports', 'team', 'outreach', 'duplicates']);
+    var setup = pick(['import', 'activity', 'centers', 'dectypes', 'roles']);
+    var acct = pick(['account']);
+    if (setup.length < 3) { daily = daily.concat(setup); setup = []; }
     setView('<div class="card hello"><div class="av">' + esc(initials(me.name)) + '</div><div style="min-width:0"><h2>Hello, ' + esc(me.name.split(' ')[0]) + '</h2>' +
       '<p class="sub">' + esc(me.roleName) + ' · ' + esc(myPlace()) + '</p></div></div>' +
-      '<div id="installBox">' + installHTML(false) + '</div>' +
       (window.LS.homeTop ? window.LS.homeTop(b) : '') +
-      '<div class="grid">' + tiles.join('') + '</div>');
+      '<div class="grid">' + daily.concat(setup.length ? [] : acct).join('') + '</div>' +
+      (setup.length ? '<p class="group-h home-h">Setup</p><div class="grid">' + setup.concat(acct).join('') + '</div>' : '') +
+      '<div id="installBox" style="margin-top:14px">' + installHTML(false) + '</div>');
   }
 
   /* ---------------- install the app ---------------- */

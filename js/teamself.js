@@ -50,7 +50,7 @@
     api('assignmentsGet', m.id).then(function (rows) {
       T.team = rows;
       var card = $('teamCard'); if (!card) return;
-      card.innerHTML = '<h3>Team for this meeting</h3><p class="sub">Who works the check-in at each venue. Leaders can always check in.</p><div class="list" style="margin-top:10px">' +
+      card.innerHTML = '<h3>Team for this meeting</h3><p class="sub">Who works the registration desk at each venue. Leaders can always register people.</p><div class="list" style="margin-top:10px">' +
         rows.map(function (r, i) {
           var own = r.team.filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
           var help = r.others.filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
@@ -64,7 +64,7 @@
   function teamSheet(i) {
     var r = T.team[i];
     var box = function (u, sub) { return '<label class="check" data-n="' + esc(String(u.name).toLowerCase()) + '"><input type="checkbox" data-u="' + esc(u.id) + '"' + (r.chosen.indexOf(u.id) >= 0 ? ' checked' : '') + '><span>' + esc(u.name) + '<small>' + esc(sub) + '</small></span></label>'; };
-    var body = '<p class="sub" style="margin-top:12px"><b>' + esc(r.name) + '</b> is run by the <b>' + esc(r.center) + '</b> team. Tick who works its check-in for ' + esc(T.m.name) + '. Tick nobody from ' + esc(r.center) + ' to let the whole team work.</p>' +
+    var body = '<p class="sub" style="margin-top:12px"><b>' + esc(r.name) + '</b> is run by the <b>' + esc(r.center) + '</b> team. Tick who works its registration desk for ' + esc(T.m.name) + '. Tick nobody from ' + esc(r.center) + ' to let the whole team work.</p>' +
       '<p class="l">' + esc(r.center) + ' team</p>' +
       (r.team.length ? '<div class="checks">' + r.team.map(function (u) { return box(u, u.role); }).join('') + '</div>' : '<p class="sub">No assistants or registrars at this center yet. Add them in Team.</p>') +
       (r.others.length ? '<p class="l">Helpers from other centers</p><input id="teamQ" type="search" placeholder="Search a name…" style="margin-bottom:6px"><div class="checks" id="teamOthers">' +
