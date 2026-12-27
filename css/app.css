@@ -278,3 +278,9 @@ details.more summary::-webkit-details-marker{display:none}
 .rec-v.url { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink2); }
 .rec-v.pc { font-size: 20px; font-weight: 800; letter-spacing: .06em; }
 .rec-b { display: flex; gap: 8px; }
+
+/* 2.15: practice meeting */
+.prac-bar { margin-bottom: 12px; }
+.card.prac-card { display: block; margin: 12px 0; border: 1.5px dashed #e0a800; background: #fff8e1; color: inherit; text-decoration: none; }
+.card.prac-card .sub { margin-top: 4px; }
+@media (prefers-color-scheme: dark) { .card.prac-card { background: rgba(224,168,0,.12); } }

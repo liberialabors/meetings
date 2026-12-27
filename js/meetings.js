@@ -36,7 +36,7 @@
     ['MEETING_OPEN', 'Opened a meeting'], ['MEETING_CLOSED', 'Closed a meeting'], ['MEETING_DRAFT', 'Set a meeting back to draft'], ['PERSON_ADD', 'Added a new person'],
     ['PERSON_EDIT', 'Changed a person'], ['REG_ADD', 'Registered'], ['REG_EDIT', 'Changed a registration'], ['REG_UNDO', 'Undid a registration'],
     ['DECTYPE_ADD', 'Added a decision type'], ['DECTYPE_EDIT', 'Changed a decision type'], ['DUP_FLAG', 'Flagged a duplicate'], ['DUP_DIFFERENT', 'Marked as different people'],
-    ['MERGE', 'Merged two people'], ['UNMERGE', 'Undid a merge'], ['IMPORT', 'Imported a meeting'], ['EXPORT', 'Downloaded Excel'], ['DEMO_ADD', 'Added demo data'], ['DEMO_REMOVE', 'Removed demo data'], ['REC_OPEN', 'Opened a Zoom recording']].forEach(function (x) { A[x[0]] = x[1]; });
+    ['MERGE', 'Merged two people'], ['UNMERGE', 'Undid a merge'], ['IMPORT', 'Imported a meeting'], ['EXPORT', 'Downloaded Excel'], ['DEMO_ADD', 'Added demo data'], ['DEMO_REMOVE', 'Removed demo data'], ['REC_OPEN', 'Opened a Zoom recording'], ['PRACTICE_ADD', 'Started the practice meeting'], ['PRACTICE_REMOVE', 'Removed the practice meeting']].forEach(function (x) { A[x[0]] = x[1]; });
 
   /* ================= shared helpers ================= */
   function setTitle(t) { var h = $('topTitle'); if (h) h.textContent = t; }
@@ -82,14 +82,15 @@
     return Promise.all(calls);
   }
   function centerName(id) { return L.centerName(id); }
-  function loadIndex(force) {
-    if (M.idx && !force && Date.now() - M.idxAt < 60000) return Promise.resolve(M.idx);
-    return api('peopleIndex').then(function (r) {
+  function loadIndex(force, prac) {
+    if (M.idx && !force && !!M.idxPrac === !!prac && Date.now() - M.idxAt < 60000) return Promise.resolve(M.idx);
+    return api('peopleIndex', prac ? 'practice' : '').then(function (r) {
+      M.idxPrac = !!prac;
       var cols = r.cols;
       r.people = r.rows.map(function (row) { var o = {}; cols.forEach(function (c, i) { o[c] = row[i]; }); o.meetingIds = o.meetings ? o.meetings.split(',') : []; o.hay = ''; return o; });
       r.people.forEach(prepPerson);
       M.idx = r; M.idxAt = Date.now();
-      try { L.sset('ls_idx', JSON.stringify({ at: Date.now(), cols: r.cols, rows: r.rows, meetings: r.meetings, titles: r.titles, fields: r.fields })); } catch (e) {}
+      if (!prac) try { L.sset('ls_idx', JSON.stringify({ at: Date.now(), cols: r.cols, rows: r.rows, meetings: r.meetings, titles: r.titles, fields: r.fields })); } catch (e) {}
       return r;
     });
   }
@@ -124,6 +125,33 @@
     if (!M.idx) return '';
     return meetingIds.slice(-4).map(function (id) { return '<span class="pill">' + esc(M.idx.meetings[id] || '') + ' ✓</span>'; }).join(' ');
   }
+
+  /* ---------- 2.15: the practice meeting (training) ---------- */
+  function isPrac(id) { return String(id || '').indexOf('PRAC-') === 0; }
+  function pracBar(id) {
+    return isPrac(id) ? '<div class="state warn prac-bar"><b>Practice: not counted.</b> Made-up people, for training. Nothing here reaches reports, People or Excel, and it is all removed when practice ends.</div>' : '';
+  }
+  function pracCard(ms, open) {
+    var can = S.boot.practiceCan, any = ms.some(function (m) { return m.practice; });
+    if (open && !can) return '<a class="card prac-card" href="#/meeting/' + esc(open.id) + '"><b>Practice meeting is open</b><p class="sub">For training: register made-up people at your venue. Nothing is counted.</p></a>';
+    if (!can) return '';
+    if (!any) return '<div class="card prac-card"><b>Practice meeting</b><p class="sub">For training registrars and leaders. Adds about 190 made-up people (some on the list twice on purpose) and an open practice meeting with a venue for each center. Registrars sign in as usual and practise check-in. Nothing is counted, and one tap removes it all.</p>' +
+      '<div class="acts"><button class="btn soft" data-act="pracStart">Start practice</button></div></div>';
+    return '<div class="card prac-card"><b>Practice meeting is on</b><p class="sub">Registrars and leaders can practise now. Remove it when the training is over.</p>' +
+      '<div class="acts">' + (open ? '<a class="btn soft" href="#/meeting/' + esc(open.id) + '">Open practice meeting</a>' : '') + '<button class="btn danger" data-act="pracRemove">Remove practice</button></div></div>';
+  }
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-act=pracStart],[data-act=pracRemove]'); if (!el) return;
+    if (el.dataset.act === 'pracStart') {
+      busy(el, true, 'Making the practice meeting…');
+      return api('practiceStart').then(function (r) { toast('Practice ready: ' + r.people + ' made-up people, ' + r.venues + ' venues'); M.meetings = null; location.hash = '#/meeting/' + r.meetingId; L.route(); })
+        .catch(function (x) { busy(el, false); toast(x.message, true); });
+    }
+    if (!confirm('Remove the practice meeting? All practice people and registrations go. Real data is not touched.')) return;
+    busy(el, true, 'Removing…');
+    api('practiceRemove').then(function () { toast('Practice removed'); M.meetings = null; M.idx = null; location.hash = '#/meetings'; L.route(); })
+      .catch(function (x) { busy(el, false); toast(x.message, true); });
+  });
 
   /* --------- form pieces --------- */
   function fieldHTML(f, v, pfx) {
@@ -175,10 +203,12 @@
     loading('Loading meetings…');
     L.fresh('meetings', function () { return Promise.all([api('meetingsList'), loadBasics()]).then(function (r) { return r[0]; }); }, function (ms) {
       M.meetings = ms;
-      view('<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1"><h2>Meetings</h2><p class="sub">' + ms.length + ' meeting' + (ms.length === 1 ? '' : 's') + '</p></div>' +
+      var real = ms.filter(function (m) { return !m.practice; }), prOpen = ms.filter(function (m) { return m.practice && m.status === 'open'; })[0];
+      view('<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1"><h2>Meetings</h2><p class="sub">' + real.length + ' meeting' + (real.length === 1 ? '' : 's') + '</p></div>' +
         (has('reg.import') ? '<a class="btn ghost" href="#/import">' + I.upload + 'Import</a>' : '') +
         (has('meetings.edit') ? '<button class="btn" data-act="newMeeting">' + I.plus + 'New meeting</button>' : '') + '</div>' +
-        '<div class="list">' + (ms.length ? ms.map(function (m) {
+        pracCard(ms, prOpen) +
+        '<div class="list">' + (real.length ? real.map(function (m) {
           var st = STATUS[m.status] || ['', ''];
           return '<a class="item" style="text-decoration:none;color:inherit" href="#/meeting/' + esc(m.id) + '"><div class="av">' + I.meetings.replace('<svg', '<svg width="22" height="22"') + '</div><div class="t"><div class="n">' + esc(m.short) + '</div>' +
             '<div class="m">' + esc([m.startDate, (m.venues && m.venues.length ? m.venues : m.centers.map(centerName)).join(', ')].filter(Boolean).join(' · ')) + '</div></div>' +
@@ -201,16 +231,16 @@
       var acts = [];
       if (canCheck) acts.push('<a class="btn wide" href="#/checkin/' + esc(m.id) + '">' + I.check + 'Check-in</a>');
       if (rep) acts.push('<a class="btn soft" href="#/reports/' + esc(m.id) + '">' + I.chart + 'Report</a>');
-      if (has('rep.export')) acts.push('<button class="btn soft" data-act="exportMeeting" data-id="' + esc(m.id) + '">' + I.download + 'Excel</button>');
-      if (String(m.id).indexOf('DEMO-') !== 0 && (has('meetings.edit') || has('meetings.assign') || (S.boot.zoomTodo || []).some(function (t) { return t.meetingId === m.id; }))) acts.push('<a class="btn soft" href="#/zoom/' + esc(m.id) + '">' + I.video + 'Zoom</a>');
+      if (has('rep.export') && !isPrac(m.id)) acts.push('<button class="btn soft" data-act="exportMeeting" data-id="' + esc(m.id) + '">' + I.download + 'Excel</button>');
+      if (String(m.id).indexOf('DEMO-') !== 0 && !isPrac(m.id) && (has('meetings.edit') || has('meetings.assign') || (S.boot.zoomTodo || []).some(function (t) { return t.meetingId === m.id; }))) acts.push('<a class="btn soft" href="#/zoom/' + esc(m.id) + '">' + I.video + 'Zoom</a>');
       if (has('meetings.edit')) acts.push('<button class="btn ghost" data-act="editMeeting" data-id="' + esc(m.id) + '">Edit</button>');
-      if (has('reg.import')) acts.push('<a class="btn ghost" href="#/import/' + esc(m.id) + '">' + I.upload + 'Import list</a>');
+      if (has('reg.import') && !isPrac(m.id)) acts.push('<a class="btn ghost" href="#/import/' + esc(m.id) + '">' + I.upload + 'Import list</a>');
       if (has('meetings.open')) {
         if (m.status === 'draft') acts.push('<button class="btn" data-act="setStatus" data-v="open" data-id="' + esc(m.id) + '">Open meeting</button>');
         if (m.status === 'open') acts.push('<button class="btn danger" data-act="setStatus" data-v="closed" data-id="' + esc(m.id) + '">Close meeting</button>');
         if (m.status === 'closed') acts.push('<button class="btn ghost" data-act="setStatus" data-v="open" data-id="' + esc(m.id) + '">Reopen</button>');
       }
-      view('<div class="card"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><h2>' + esc(m.name) + '</h2><p class="sub">' +
+      view(pracBar(m.id) + '<div class="card"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><h2>' + esc(m.name) + '</h2><p class="sub">' +
         esc([m.startDate && (m.startDate + (m.endDate && m.endDate !== m.startDate ? ' to ' + m.endDate : '')), m.decisionsOn ? 'Decisions recorded' : ''].filter(Boolean).join(' · ')) + '</p></div><span class="pill ' + st[1] + '">' + st[0] + '</span></div>' +
         '<p class="l">Venues</p>' + (m.venues.length ? '<div class="venues">' + m.venues.map(function (v) {
           return '<div class="venue' + (m.myVenues.indexOf(v.id) >= 0 ? ' mine' : '') + '"><b>' + esc(v.name) + '</b><span>' + esc([v.location, 'run by ' + (v.center || centerName(v.centerId))].filter(Boolean).join(' · ')) + '</span></div>';
@@ -221,7 +251,7 @@
         '<div class="acts">' + acts.join('') + '</div>' +
         (m.status === 'draft' && has('meetings.open') ? '<p class="help" style="margin-top:10px">Registrars see the meeting once it is open.</p>' : '') +
         '<div id="mRec"></div><div id="mExtra"></div>');
-      if (S.boot.zoomRec && String(m.id).indexOf('DEMO-') !== 0) recLoad(m.id, 'mRec', false);
+      if (S.boot.zoomRec && String(m.id).indexOf('DEMO-') !== 0 && !isPrac(m.id)) recLoad(m.id, 'mRec', false);
       if (L.afterMeeting) L.afterMeeting(m);
     });
   };
@@ -357,7 +387,7 @@
 
   L.views.checkin = function (mid) {
     loading('Getting the meeting and the people list…');
-    Promise.all([api('checkinData', mid), loadIndex(true), loadBasics()]).then(function (r) {
+    Promise.all([api('checkinData', mid), loadIndex(true, isPrac(mid)), loadBasics()]).then(function (r) {
       var d = r[0];
       CI = { mid: mid, d: d, regs: {}, decs: {}, queue: loadQueue(mid), venue: L.sget('ls_venue_' + mid) || d.myVenues[0] };
       if (d.myVenues.indexOf(CI.venue) < 0) CI.venue = d.myVenues[0];
@@ -371,7 +401,7 @@
   };
   function drawCheckin() {
     var d = CI.d, mine = Object.keys(CI.regs).filter(function (k) { return CI.regs[k].venueId === CI.venue; }).length;
-    view((d.meeting.status !== 'open' ? '<div class="state bad">This meeting is ' + (d.meeting.status === 'closed' ? 'closed' : 'not open yet') + '. You can look, but not register.</div>' : '') +
+    view(pracBar(CI.mid) + (d.meeting.status !== 'open' ? '<div class="state bad">This meeting is ' + (d.meeting.status === 'closed' ? 'closed' : 'not open yet') + '. You can look, but not register.</div>' : '') +
       (d.myVenues.length > 1 ? '<p class="sub" style="margin-bottom:6px">I am working at</p><div class="chips" style="margin-bottom:10px">' + d.myVenues.map(function (v) { return '<button class="ch' + (v === CI.venue ? ' on' : '') + '" data-act="ciVenue" data-v="' + esc(v) + '">' + esc(venueName(v)) + '</button>'; }).join('') + '</div>'
         : '<p class="sub" style="margin-bottom:8px">Registering at <b>' + esc(venueName(CI.venue)) + '</b></p>') +
       '<div class="ci-stats"><div><b id="ciCount">' + mine + '</b><span>Registered here</span></div><div><b id="ciAll">' + Object.keys(CI.regs).length + '</b><span>All venues</span></div>' +
