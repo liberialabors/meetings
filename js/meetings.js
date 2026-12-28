@@ -275,11 +275,12 @@
           return '<div class="venue"><span class="vdot" aria-hidden="true"></span><div style="flex:1;min-width:0"><b>' + esc(v.name) + '</b>' + (mine ? ' <span class="pill g">You</span>' : '') + '<span class="vs">' + esc([v.location, 'run by ' + (v.center || centerName(v.centerId))].filter(Boolean).join(' · ')) + '</span></div></div>';
         }).join('') + '</div>' : '<p class="sub">No venues yet.' + (has('meetings.edit') ? ' Tap Edit to add them.' : '') + '</p>') +
         (m.questions.length ? '<p class="l">Extra questions</p><p class="sub">' + m.questions.map(function (q) { return esc(q.label); }).join(' · ') + '</p>' : '') + '</div>' +
-        (rep ? cardsHTML(rep) : '') +
+        (rep ? cardsHTML(rep) + '<div id="mRA"></div>' : '') +
         (notOnTeam ? '<div class="state warn" style="margin-top:12px">You are not on the team for this meeting. Your Center Leader chooses who works the registration desk.</div>' : '') +
         '<div class="acts">' + acts.join('') + '</div>' +
         (m.status === 'draft' && has('meetings.open') ? '<p class="help" style="margin-top:10px">Registrars see the meeting once it is open.</p>' : '') +
         '<div id="mRec"></div><div id="mExtra"></div>' + closeBtn);
+      if (rep) { M.raAll = false; drawRegistrars(rep, 'mRA', '', true); }
       if (S.boot.zoomRec && String(m.id).indexOf('DEMO-') !== 0 && !isPrac(m.id)) recLoad(m.id, 'mRec', false);
       if (L.afterMeeting) L.afterMeeting(m);
     });
@@ -491,7 +492,8 @@
       '<div id="ciSync" class="state warn hidden" style="margin-top:10px"></div>' +
       '<div class="searchbox"><span class="sic">' + I.search + '</span><input id="ciQ" type="search" placeholder="Search name or phone…" autocomplete="off" enterkeyhint="search"></div>' +
       '<div id="ciList" class="list"></div>' +
-      (d.canAdd ? '<button class="btn wide soft" style="margin-top:14px" data-act="ciNew">' + I.plus + 'New person (never came before)</button>' : ''));
+      (d.canAdd ? '<button class="btn wide soft" style="margin-top:14px" data-act="ciNew">' + I.plus + 'New person (never came before)</button>' : '') +
+      '<div id="ciMine"></div><div id="ciVen"></div>');
     var t; $('ciQ').addEventListener('input', function () { clearTimeout(t); t = setTimeout(drawResults, 90); });
     drawResults(); paintSync();
   }
@@ -499,11 +501,11 @@
     var q = $('ciQ') ? $('ciQ').value : '';
     var el = $('ciList'); if (!el) return;
     if (norm(q).length < 2) {
-      var recent = Object.keys(CI.regs).map(function (k) { return CI.regs[k]; }).filter(function (r) { return r.byId === S.boot.me.id; }).slice(-6).reverse();
-      el.innerHTML = '<div class="hint">Type at least 2 letters of a name, or part of a phone number.</div>' +
-        (recent.length ? '<div class="group-h">You just registered</div>' + recent.map(function (r) { var p = personById(r.personId) || { name: '…' }; return personItem(p); }).join('') : '');
+      el.innerHTML = '<div class="hint" style="padding:18px 12px">Type at least 2 letters of a name, or part of a phone number.</div>';
+      drawDeskExtras(false);
       return;
     }
+    drawDeskExtras(true);
     var hits = searchPeople(M.idx.people, q), more = hits.length >= 60;
     el.innerHTML = hits.length ? '<div class="ci-found">' + (more ? '60+ found' : hits.length + ' found') + (hits.length > 12 ? ' · keep typing (surname, or part of a phone number) to narrow it' : '') + '</div>' + hits.map(personItem).join('') : '<div class="hint">No one found for “' + esc(q) + '”.' + (CI.d.canAdd ? '<br><br><button class="btn soft" data-act="ciNew">Register as a new person</button>' : '') + '</div>';
   }
@@ -663,11 +665,75 @@
       drawResultsIfIdle(); pump();
     });
   }
+  /* 2.16.2: under the search, while nobody is being searched for: "My registrations", and "By venue" for field leaders and up. */
+  function hhmm(at) { var t = String(at || ''); return t.length >= 16 ? (t.slice(0, 10) === todayStr() ? t.slice(11, 16) : t.slice(5, 10).replace('-', '/') + ' ' + t.slice(11, 16)) : ''; }
+  function todayStr() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function drawDeskExtras(searching) {
+    var mineEl = $('ciMine'), venEl = $('ciVen'); if (!mineEl || !CI) return;
+    if (searching) { mineEl.innerHTML = ''; if (venEl) venEl.innerHTML = ''; return; }
+    var me = S.boot.me.id, today = todayStr();
+    var mine = Object.keys(CI.regs).map(function (k) { return CI.regs[k]; }).filter(function (r) { return r.byId === me; })
+      .sort(function (a, b) { return (b.pending ? 'z' : String(b.at)).localeCompare(a.pending ? 'z' : String(a.at)); });
+    var nToday = mine.filter(function (r) { return r.pending || String(r.at).slice(0, 10) === today; }).length;
+    var many = CI.d.myVenues.length > 1, show = CI.showAllMine ? mine : mine.slice(0, 15);
+    mineEl.innerHTML = '<div class="card desk-card"><div class="rhead"><b>My registrations</b><span class="sub">Today <b>' + nToday + '</b> · All <b>' + mine.length + '</b></span></div>' +
+      (mine.length ? '<div class="mine-list">' + show.map(function (r) {
+        var p = personById(r.personId) || { name: '…' };
+        return '<button class="mine-row" data-act="ciOpen" data-id="' + esc(r.personId) + '"><span class="mn">' + esc(p.name) + ((p.phone1 || p.phone2) ? '<span class="mp">' + esc(p.phone1 || p.phone2) + '</span>' : '') + '</span>' +
+          '<span class="mm">' + esc([many ? venueName(r.venueId) : '', r.pending ? 'Saving…' : hhmm(r.at)].filter(Boolean).join(' · ')) + '</span></button>';
+      }).join('') + '</div>' + (mine.length > show.length ? '<button class="linkbtn" data-act="ciMineAll">Show all ' + mine.length + '</button>' : '')
+        : '<p class="sub" style="margin-top:4px">People you register at this meeting show here.</p>') + '</div>';
+    var vt = CI.d.venueTotals;
+    if (!venEl || !vt || !vt.length) { if (venEl) venEl.innerHTML = ''; return; }
+    var cnt = {}; Object.keys(CI.regs).forEach(function (k) { var r = CI.regs[k]; if (r.venueId) cnt[r.venueId] = (cnt[r.venueId] || 0) + 1; });
+    var rows = vt.map(function (id) { return { name: venueName(id), n: cnt[id] || 0 }; }).sort(function (a, b) { return b.n - a.n || a.name.localeCompare(b.name); });
+    var max = Math.max.apply(null, rows.map(function (x) { return x.n; }).concat([1])), tot = rows.reduce(function (a, x) { return a + x.n; }, 0);
+    venEl.innerHTML = '<div class="card desk-card"><div class="rhead"><b>By venue</b><span class="sub">All <b>' + tot + '</b></span></div><div class="bars">' + rows.map(function (x) {
+      return '<div class="brow"><div class="bl"><div class="bn">' + esc(x.name) + '</div><div class="bv"><b>' + x.n + '</b></div></div><div class="bt"><div class="bf grad" style="width:' + Math.round(x.n / max * 100) + '%"></div></div></div>';
+    }).join('') + '</div></div>';
+  }
+  /* 2.16.2: "Registrars at work" for leaders (meeting page and Report): who registered, where, today, and how long ago. */
+  function agoText(last, now) {
+    var p = function (t) { var m = String(t || '').match(/^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/); return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5]) : NaN; };
+    var mins = Math.round((p(now) - p(last)) / 60000);
+    if (isNaN(mins)) return '';
+    if (mins < 1) return 'just now'; if (mins < 60) return mins + ' min ago';
+    if (mins < 24 * 60) return Math.floor(mins / 60) + ' h ago';
+    return String(last).slice(0, 10);
+  }
+  function drawRegistrars(rep, elId, cid, people) {
+    var el = $(elId); if (!el || !rep || !rep.registrars) return;
+    M.raRep = rep; M.raEl = elId; M.raCenter = cid;
+    var list = rep.registrars.filter(function (x) { return !people || (x.key !== 'import' && x.key !== 'self'); });
+    var today = list.reduce(function (a, x) { return a + (x.today || 0); }, 0);
+    if (!list.length) { el.innerHTML = people ? '' : '<div class="card" style="margin-top:12px"><b>Registrars</b><p class="sub">Nothing yet.</p></div>'; return; }
+    var show = M.raAll ? list : list.slice(0, 8);
+    el.innerHTML = '<div class="card" style="margin-top:12px"><div class="rhead"><b>Registrars at work</b><span class="sub">Today <b>' + today + '</b></span></div>' +
+      '<p class="sub" style="margin:2px 0 6px">Tap a name to see who they registered.</p><div class="ra-list">' + show.map(function (x) {
+        var ago = x.last ? agoText(x.last, rep.now) : '';
+        return '<button class="ra-row" data-act="raOpen" data-k="' + esc(x.key) + '" data-m="' + esc(rep.meeting.id) + '" data-c="' + esc(cid || '') + '"><div class="ra-t"><div class="n">' + esc(x.name) + '</div>' +
+          '<div class="m">' + esc([(x.venues || []).slice(0, 2).join(', ') + ((x.venues || []).length > 2 ? ' +' + (x.venues.length - 2) : ''), ago ? 'last ' + ago : ''].filter(Boolean).join(' · ')) + '</div></div>' +
+          '<div class="ra-n"><b>' + x.count + '</b><span>' + (x.today ? x.today + ' today' : 'total') + '</span></div></button>';
+      }).join('') + '</div>' + (list.length > show.length ? '<button class="linkbtn" data-act="raAll">Show all ' + list.length + '</button>' : '') + '</div>';
+  }
+  function registrarSheet(key, mid, cid) {
+    L.openSheet('Registered by…', '<div class="hint"><span class="spin dark"></span> Loading…</div>', '<button class="btn ghost" data-act="closeSheet">Close</button>');
+    api('registrarPeople', mid, key, cid || '').then(function (r) {
+      var b = $('sheetBody'); if (!b) return;
+      var h = $('sheetBox').querySelector('.head h3'); if (h) h.textContent = r.name || 'Registered by';
+      var g = { Male: 0, Female: 0 }; r.people.forEach(function (p) { if (g[p.gender] !== undefined) g[p.gender]++; });
+      b.innerHTML = '<p class="sub" style="margin-top:12px">' + r.people.length + ' registered · ' + g.Male + ' M · ' + g.Female + ' F</p>' +
+        (r.people.length ? '<div class="mine-list" style="margin-top:8px">' + r.people.map(function (p) {
+          return '<div class="mine-row"><span class="mn">' + esc(p.name) + '<span class="mp">' + esc(p.phone) + '</span></span><span class="mm">' + esc([p.venue, hhmm(p.at)].filter(Boolean).join(' · ')) + '</span></div>';
+        }).join('') + '</div>' : '<p class="sub">No one.</p>');
+    }).catch(function (e) { var b = $('sheetBody'); if (b) b.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; });
+  }
   function drawResultsIfIdle() { if (!$('sheet').classList.contains('show') && $('ciList')) drawResults(); }
   function refreshCount() {
     var c = $('ciCount'), a = $('ciAll'); if (!CI) return;
     if (c) c.textContent = Object.keys(CI.regs).filter(function (k) { return CI.regs[k].venueId === CI.venue; }).length;
     if (a) a.textContent = Object.keys(CI.regs).length;
+    var q = $('ciQ'); drawDeskExtras(!!(q && norm(q.value).length >= 2));
   }
   function paintSync() {
     var el = $('ciSync'); if (!el || !CI) return;
@@ -1536,7 +1602,7 @@
         }), { first: 'Center', extraHead: decs ? 'Decisions' : '' }) +
         (decs ? barCard('dec', 'Decisions by type', decs.byType.map(function (t) { return { label: t.name, sub: t.scope === 'center' ? t.center : '', male: t.male, female: t.female, other: t.other, total: t.total }; }), { first: 'Decision type', help: 'All decisions: ' + decs.total.total + ' (' + g(decs.total) + ')' }) : '') +
         barCard('age', 'Age groups', rep.ages.filter(function (a) { return a.total; }).map(function (a) { return { label: a.group, male: a.male, female: a.female, other: a.other, total: a.total }; }), { first: 'Age' }) +
-        '<div class="card" style="margin-top:12px"><b>Registrars</b>' + table(['Registered by', 'People'], rep.registrars.map(function (x) { return [x.name, x.count]; })) + '</div>' +
+        '<div id="repRA"></div>' +
         '<div class="card" style="margin-top:12px"><b>Lists of people</b><p class="sub">Phone numbers included, for follow-up.</p><div class="acts">' +
         '<button class="btn soft" data-act="listFirst" data-id="' + esc(chosen.id) + '">First-timers at ' + esc(chosen.short) + '</button>' +
         '<button class="btn soft" data-act="listStopped" data-id="' + esc(chosen.id) + '">Stopped coming</button>' +
@@ -1544,6 +1610,7 @@
     }
     var y = window.scrollY;
     view(top + body + demoCard(ms));
+    if ($('repRA')) { M.raAll = false; drawRegistrars(rep, 'repRA', cid || '', false); }
     if (M.keepScroll) { window.scrollTo(0, y); M.keepScroll = false; }
     var nav = function () { location.hash = '#/reports/' + $('rM').value + ($('rC').value ? '/' + $('rC').value : ''); };
     $('rM').onchange = function () { $('rC').value = ''; nav(); }; $('rC').onchange = nav;
@@ -1658,6 +1725,9 @@
           .catch(function (x) { busy(el, false); toast(x.message, true); });
       case 'ciVenue': CI.venue = el.dataset.v; L.sset('ls_venue_' + CI.mid, CI.venue); return drawCheckin();
       case 'ciOpen': return ciSheet(personById(el.dataset.id));
+      case 'ciMineAll': CI.showAllMine = true; return drawDeskExtras(false);
+      case 'raAll': M.raAll = true; return drawRegistrars(M.raRep, M.raEl, M.raCenter);
+      case 'raOpen': return registrarSheet(el.dataset.k, el.dataset.m, el.dataset.c || '');
       case 'ciNew': return ciSheet(null);
       case 'notThem': S.confirmNew = true; $('ciMatch').innerHTML = '<div class="state ok" style="margin-top:12px">OK, registering as a new person.</div>'; return;
       case 'personEdit': return personEdit();
