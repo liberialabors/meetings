@@ -381,3 +381,5 @@ details.more summary::-webkit-details-marker{display:none}
 .or-m b{display:block;font-size:14px}.or-m span{font-size:12.5px;color:var(--mute)}
 .item[disabled]{opacity:.85}
 .or-venue>summary b{font-weight:600}
+.ch.part{border-color:var(--green);background:var(--leaf);color:var(--green-d)}
+.va-chips .va-region{font-weight:800}

@@ -333,7 +333,7 @@
       var n = nextOf(t, M.meetings || []), u = t.usual || null;
       var pre = { seriesId: t.id, typeName: t.name, year: n.year, name: n.name || '', startDate: n.startDate, endDate: n.startDate && u ? addDays(n.startDate, u.days) : n.startDate,
         venues: u ? u.venues.map(function (v) { return { name: v.name, centerId: v.centerId, location: v.location, contact1: v.contact1, contact2: v.contact2 }; }) : null,
-        decisionsOn: u ? u.decisionsOn : false, copyFromId: u ? u.meetingId : '', copyName: u ? u.name : '', teamFromId: u ? u.meetingId : '', zoom: u ? u.zoom : null };
+        decisionsOn: u ? u.decisionsOn : false, venueAreas: u ? u.venueAreas : [], copyFromId: u ? u.meetingId : '', copyName: u ? u.name : '', teamFromId: u ? u.meetingId : '', zoom: u ? u.zoom : null };
       meetingEditor(null, pre);
     }).catch(function (e) { toast(e.message, true); });
   }
@@ -351,9 +351,9 @@
       '<button class="btn soft" data-act="closeSheet">Done</button>');
   }
   function venueSheet(m, v) {
-    var isNew = !v.id, runBy = isNew ? (m.venueCenters || []) : [];
+    var isNew = !v.id, vfs = isNew ? (m.venueFields || []) : [];
     L.openSheet(isNew ? 'Add a venue' : v.name, '<p class="sub" style="margin-top:12px">' + esc(m.name) + (isNew ? '' : ' · run by ' + esc(v.center || centerName(v.centerId))) + '</p>' +
-      (isNew ? '<label class="l" for="vdRun">Run by <span class="sub">(its team works the registration desk)</span></label><select id="vdRun">' + runBy.map(function (c) { return '<option value="' + esc(c) + '">' + esc(centerName(c)) + '</option>'; }).join('') + '</select>' : '') +
+      (isNew && vfs.length > 1 ? '<label class="l" for="vdField">Field</label><select id="vdField">' + vfs.map(function (f) { return '<option value="' + esc(f.id) + '">' + esc(f.name) + '</option>'; }).join('') + '</select>' : '') +
       '<label class="l" for="vdName">Venue name</label><input id="vdName" value="' + esc(v.name) + '">' +
       '<label class="l" for="vdLoc">Place or address</label><input id="vdLoc" value="' + esc(v.location || '') + '" placeholder="e.g. Sinkor, 12th Street">' +
       '<div style="display:flex;gap:10px;flex-wrap:wrap"><div style="flex:1;min-width:150px"><label class="l" for="vdC1">Contact number 1</label><input id="vdC1" inputmode="tel" value="' + esc(v.contact1 || '') + '" placeholder="0777 123 456"></div>' +
@@ -363,7 +363,7 @@
     $('vdSave').onclick = function () {
       var btn = this; busy(btn, true);
       var data = { name: $('vdName').value, location: $('vdLoc').value, contact1: $('vdC1').value, contact2: $('vdC2').value };
-      (isNew ? api('venueAdd', m.id, Object.assign({ centerId: $('vdRun').value }, data)) : api('venueDetailsSave', v.id, data)).then(function () {
+      (isNew ? api('venueAdd', m.id, Object.assign({ fieldId: $('vdField') ? $('vdField').value : ((vfs[0] || {}).id || '') }, data)) : api('venueDetailsSave', v.id, data)).then(function () {
         if (isNew) S.boot.venueTodo = (S.boot.venueTodo || []).filter(function (t) { return !(t.meetingId === m.id && t.need.indexOf('venues') >= 0); });
         L.closeSheet(); toast('Venue details saved');
         S.boot.venueTodo = (S.boot.venueTodo || []).map(function (t) { if (t.venueId === v.id) t.need = t.need.filter(function (n) { return n !== 'details'; }); return t; });
@@ -631,7 +631,7 @@
     var demoM = !!(m && isDemoId(m.id));
     var ms = (M.meetings || []).filter(function (x) { return (!m || x.id !== m.id) && isDemoId(x.id) === demoM; });
     var st = { venues: m ? m.venues.map(function (v) { return { id: v.id, name: v.name, centerId: v.centerId, location: v.location }; }) : pre && pre.venues ? pre.venues.slice() : [], questions: m ? m.questions.map(function (q) { return { id: q.id, label: q.label, type: q.type, options: q.options.join('\n'), required: q.required, orig: q.options.slice() }; }) : [] };
-    st.va = m && m.venueAreas ? m.venueAreas.slice() : [];   // 2.19
+    st.va = m && m.venueAreas ? m.venueAreas.slice() : pre && pre.venueAreas ? pre.venueAreas.slice() : [];   // 2.19
     st.fields = {}; FIELDS.forEach(function (f) { st.fields[f[0]] = (m && m.fieldState && m.fieldState[f[0]]) || (LOCKED.indexOf(f[0]) >= 0 ? 'req' : 'ask'); });
     var allC = (S.cache.centers || []).filter(function (c) { return (c.status === 'active' && isDemoId(c.id) === demoM) || st.venues.some(function (v) { return v.centerId === c.id; }); });
     // 2.17: types I may create; a zone or field leader only gets their own centers
@@ -641,16 +641,29 @@
       allC = allC.filter(function (c) { return okC[c.id]; });
       st.venues = st.venues.filter(function (v) { return okC[v.centerId]; });
     }
-    if (!m && !st.venues.length) st.venues = allC.map(function (c) { return { name: c.name, centerId: c.id, location: '' }; });
+    if (!m && !st.venues.length && !isNatEdit()) st.venues = allC.map(function (c) { return { name: c.name, centerId: c.id, location: '' }; });
+    // 2.19.1: no "Run by". The venue's field decides; the field's own center runs it. A field is asked only when there are several.
+    var gcs = {}; allC.forEach(function (c) { gcs[c.id] = c; });
+    var allF = []; allC.forEach(function (c) { (c.fields || []).forEach(function (f) { if (allF.indexOf(f) < 0 && L.areaPath(f)) allF.push(f); }); });
+    allF.sort(function (a, b) { return L.areaPath(a).localeCompare(L.areaPath(b)); });
+    var fieldOfC = function (cid) { return ((gcs[cid] || {}).fields || []).filter(function (f) { return allF.indexOf(f) >= 0; })[0] || ''; };
+    var centerOfF = function (f) { return allC.filter(function (c) { return (c.fields || []).indexOf(f) >= 0; }).sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (c) { return c.id; })[0] || ''; };
+    var noFields = !allF.length && allC.length > 1;   // centers not placed in fields yet: ask which center, as before
     var vRow = function (v, i) {
-      return '<div class="card vrow" style="margin-top:8px;padding:10px 12px"><div style="display:flex;gap:8px"><input class="vname" list="vSug" autocomplete="off" placeholder="Venue, e.g. SKD Stadium" value="' + esc(v.name) + '">' +
+      var cid = v.centerId || (allF.length ? centerOfF(allF[0]) : (allC[0] || {}).id) || '', fid = fieldOfC(cid);
+      return '<div class="card vrow" style="margin-top:8px;padding:10px 12px"><div style="display:flex;gap:8px"><input class="vname" list="vSug" autocomplete="off" placeholder="Venue, e.g. Women\'s Hall, Sinkor" value="' + esc(v.name) + '">' +
         '<button type="button" class="btn danger" data-act="vDel" data-i="' + i + '" aria-label="Remove venue">' + I.x + '</button></div>' +
-        '<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><span class="sub" style="flex:none;font-size:13px">Run by</span><select class="vcenter" aria-label="Center that runs it">' + allC.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === v.centerId ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select></div>' +
+        (allF.length > 1 ? '<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><span class="sub" style="flex:none;font-size:13px">Field</span><select class="vfield" aria-label="Field of this venue">' + allF.map(function (f) { return '<option value="' + esc(f) + '"' + (f === fid ? ' selected' : '') + '>' + esc(L.areaPath(f)) + '</option>'; }).join('') + '</select></div>'
+          : noFields ? '<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><span class="sub" style="flex:none;font-size:13px">Center</span><select class="vpick">' + allC.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === cid ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select></div>' : '') +
+        '<input type="hidden" class="vcenter" value="' + esc(cid) + '">' +
         '<input class="vloc" placeholder="Place or address (optional)" value="' + esc(v.location || '') + '" style="margin-top:8px"><input type="hidden" class="vid" value="' + esc(v.id || '') + '"></div>';
     };
     var readVs = function () {
       return Array.prototype.map.call($('vList').querySelectorAll('.vrow'), function (el) {
-        return { id: el.querySelector('.vid').value, name: el.querySelector('.vname').value, centerId: el.querySelector('.vcenter').value, location: el.querySelector('.vloc').value };
+        var cid = el.querySelector('.vcenter').value, vf = el.querySelector('.vfield'), vp = el.querySelector('.vpick');
+        if (vp) cid = vp.value;
+        else if (vf && fieldOfC(cid) !== vf.value) cid = centerOfF(vf.value);
+        return { id: el.querySelector('.vid').value, name: el.querySelector('.vname').value, centerId: cid, location: el.querySelector('.vloc').value };
       });
     };
     var drawVs = function () { $('vList').innerHTML = st.venues.map(vRow).join('') || '<p class="sub" style="margin-top:6px">No venues yet.</p>'; };
@@ -693,10 +706,22 @@
     };
     var selS = m ? m.seriesId : pre ? pre.seriesId : '';
     var vaAreas = (L.geo().areas || []).filter(function (a) { return a.status !== 'off'; }).sort(function (a, b) { return L.areaPath(a.id).localeCompare(L.areaPath(b.id)); });
+    var kidsOf = function (id) { return vaAreas.filter(function (a) { return a.parentId === id; }); };
+    var leavesOf = function (id) { var k = kidsOf(id); return k.length ? [].concat.apply([], k.map(function (x) { return leavesOf(x.id); })) : [id]; };
+    st.va = [].concat.apply([], st.va.map(function (a) { return vaAreas.some(function (x) { return x.id === a; }) ? leavesOf(a) : []; })).filter(function (x, i, l) { return l.indexOf(x) === i; });
     function vaHTML() {
-      if (!vaAreas.length) return '';
-      return '<p class="l" style="margin-top:18px">Regions, zones and fields that add their own venues</p><p class="help" style="margin-top:0">They see this meeting and their leaders add venues for their own centers, with contact numbers and a team. Leave all off if national sets every venue.</p>' +
-        findBox('#mVa', 'Find a region, zone or field', vaAreas.length, 9) + '<div class="chips" id="mVa">' + vaAreas.map(function (a) { return '<button type="button" class="ch' + (st.va.indexOf(a.id) >= 0 ? ' on' : '') + '" data-act="vaT" data-id="' + esc(a.id) + '" title="' + esc(L.areaPath(a.id)) + '">' + esc(a.name) + ' <span class="sub" style="font-size:11px">' + a.level + '</span></button>'; }).join('') + '</div>';
+      if (!vaAreas.length) return '<p class="l" style="margin-top:18px">Venues</p><p class="sub">Set up regions, zones and fields (Centers › Structure) so they can add their own venues.</p>';
+      return vaInner();
+    }
+    function vaInner() {
+      return '<p class="l" style="margin-top:18px">Who takes part</p><p class="help" style="margin-top:0">Tick a region to take in all its zones and fields, then untick any field you leave out. They see this meeting and add their own venues, with two contact numbers and a team.' + (m && m.venues.length ? ' ' + m.venues.length + ' venue' + (m.venues.length === 1 ? '' : 's') + ' added so far (on the meeting page).' : '') + '</p>' +
+        findBox('#mVa', 'Find a region, zone or field', vaAreas.length, 9) + '<div class="chips va-chips" id="mVa">' + vaChips() + '</div>';
+    }
+    function vaChips() {
+      return vaAreas.map(function (a) {
+        var lv = leavesOf(a.id), n = lv.filter(function (x) { return st.va.indexOf(x) >= 0; }).length;
+        return '<button type="button" class="ch va-' + a.level + (n && n === lv.length ? ' on' : n ? ' part' : '') + '" data-act="vaT" data-id="' + esc(a.id) + '" title="' + esc(L.areaPath(a.id)) + '">' + esc(a.name) + ' <span class="sub" style="font-size:11px">' + a.level + '</span></button>';
+      }).join('');
     }
     var body = (pre ? '<div class="state ok" style="margin-top:12px">Filled in from ' + esc(pre.typeName) + (pre.copyName ? ' (usual setup: ' + esc(pre.copyName) + ')' : '') + '. Check the dates and save; anything can still be changed for this meeting.</div>' : '') +
       '<label class="l">Meeting type</label><div style="display:flex;gap:8px"><select id="mSeries">' + myTypes.filter(function (s) { return s.status !== 'off' || s.id === selS; }).map(function (s) { return '<option value="' + esc(s.id) + '"' + (selS === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select>' +
@@ -705,11 +730,11 @@
       '<div style="flex:2"><label class="l" for="mName">Name <span class="sub">(optional)</span></label><input id="mName" value="' + esc(m ? m.name : pre ? pre.name : '') + '" placeholder="e.g. MLR 2026"></div></div>' +
       '<div style="display:flex;gap:10px"><div style="flex:1"><label class="l" for="mStart">Starts</label><input id="mStart" type="date" value="' + esc(m ? m.startDate : pre ? pre.startDate : '') + '"></div>' +
       '<div style="flex:1"><label class="l" for="mEnd">Ends</label><input id="mEnd" type="date" value="' + esc(m ? m.endDate : pre ? pre.endDate : '') + '"></div></div>' +
-      '<label class="l">Venues <span class="sub">(this meeting only; each is run by one center\'s team)</span></label>' +
+      '<div id="vBlock"><label class="l">Venues <span class="sub">(this meeting only)</span></label>' +
       (allC.length ? '<div id="vList"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn soft" data-act="vAdd">' + I.plus + 'Venue</button>' +
         (ms.length ? '<select id="vCopy" style="flex:1;min-width:150px"><option value="">Copy venues from…</option>' + ms.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.short) + '</option>'; }).join('') + '</select>' : '') + '</div>'
-        : '<p class="sub">Add centers first (Centers screen).</p>') +
-      (isNatEdit() ? vaHTML() : '') +
+        : '<p class="sub">Add centers first (Centers screen).</p>') + '</div>' +
+      (isNatEdit() ? '<div id="vaBlock">' + vaHTML() + '</div>' : '') +
       '<label class="check" style="margin-top:12px"><input type="checkbox" id="mDec"' + ((m && m.decisionsOn) || (!m && pre && pre.decisionsOn) ? ' checked' : '') + '><span>Record decisions at this meeting<small>Center Leaders and Assistants record them. Registrars never see them.</small></span></label>' +
       (!m && S.boot.zoomReady !== undefined && isNatEdit() ? '<label class="check" style="margin-top:12px"><input type="checkbox" id="mZoom"' + (pre && pre.zoom ? ' checked' : '') + '><span>Create a Zoom meeting for this<small>One Zoom meeting; each venue gets its own join link. Field leaders fill in the email for their venues.</small></span></label>' +
         '<div id="mZoomBox" class="' + (pre && pre.zoom ? '' : 'hidden') + '" style="padding:2px 0 0 30px">' + (S.boot.zoomReady ? zoomFields({ start: pre && pre.zoom && pre.startDate ? pre.startDate + 'T' + (pre.zoom.time || '09:00') : '', duration: pre && pre.zoom ? pre.zoom.duration : 180 }) : '<p class="state warn" style="margin-top:8px">Zoom is not connected yet. The Super Admin uses <b>LivingSeed → Set up Zoom</b> in the Sheet. You can also add Zoom later from the meeting page.</p>') + '</div>' : '') +
@@ -722,6 +747,14 @@
       '<details class="more" id="mPrev"><summary>Preview the form</summary><div id="mPrevBody"></div></details>';
     L.openSheet(m ? 'Edit ' + m.short : 'New meeting', body, '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="mSave">' + (m ? 'Save' : 'Create meeting') + '</button>');
     drawQs(); drawFs(); if ($('vList')) drawVs();
+    // 2.19.1: national meetings: national ticks who takes part, they add the venues. Outreaches (and exclusive meetings): venues here.
+    var kindOf = function () { var t = (M.series || []).filter(function (x) { return x.id === $('mSeries').value; })[0]; return t && t.kind === 'outreach' ? 'outreach' : 'national'; };
+    var showBlocks = function () {
+      var byAreas = isNatEdit() && kindOf() !== 'outreach' && $('vaBlock') && (!m || !m.venues.length || (m.venueAreas || []).length);
+      if ($('vBlock')) $('vBlock').classList.toggle('hidden', !!byAreas);
+      if ($('vaBlock')) $('vaBlock').classList.toggle('hidden', !byAreas && !(isNatEdit() && kindOf() !== 'outreach'));
+    };
+    showBlocks(); $('mSeries').addEventListener('change', showBlocks);
     $('mPrev').addEventListener('toggle', function () { if (this.open) drawPreview(); });
     // names used at earlier meetings, so the same place is spelled the same way
     var sugDl = document.getElementById('vSug') || document.createElement('datalist'); sugDl.id = 'vSug'; $('vList').parentElement.appendChild(sugDl);
@@ -736,7 +769,11 @@
       if (!hit) return;
       e.target.value = hit.name;
       var row = e.target.closest('.vrow'), sel = row.querySelector('.vcenter'), loc = row.querySelector('.vloc');
-      if (allC.some(function (c) { return c.id === hit.centerId; })) sel.value = hit.centerId;
+      if (allC.some(function (c) { return c.id === hit.centerId; })) {
+        sel.value = hit.centerId;
+        if (row.querySelector('.vfield') && fieldOfC(hit.centerId)) row.querySelector('.vfield').value = fieldOfC(hit.centerId);
+        if (row.querySelector('.vpick')) row.querySelector('.vpick').value = hit.centerId;
+      }
       if (!loc.value && hit.location) loc.value = hit.location;
     });
     if ($('vCopy')) $('vCopy').onchange = function () {
@@ -747,7 +784,11 @@
       }).catch(function (e) { toast(e.message, true); });
     };
     S.sheetHandler = function (act, el) {
-      if (act === 'vaT') { var vi = st.va.indexOf(el.dataset.id); if (vi >= 0) st.va.splice(vi, 1); else st.va.push(el.dataset.id); el.classList.toggle('on'); return true; }
+      if (act === 'vaT') {
+        var lv2 = leavesOf(el.dataset.id), all = lv2.every(function (x) { return st.va.indexOf(x) >= 0; });
+        if (all) st.va = st.va.filter(function (x) { return lv2.indexOf(x) < 0; }); else lv2.forEach(function (x) { if (st.va.indexOf(x) < 0) st.va.push(x); });
+        $('mVa').innerHTML = vaChips(); return true;
+      }
       if (act === 'vAdd') { st.venues = readVs(); st.venues.push({ name: '', centerId: (allC[0] || {}).id, location: '' }); drawVs(); var ins = $('vList').querySelectorAll('.vname'); ins[ins.length - 1].focus(); return true; }
       if (act === 'vDel') { st.venues = readVs(); st.venues.splice(Number(el.dataset.i), 1); drawVs(); return true; }
       if (act === 'qAdd') { st.questions = readQs(); st.questions.push({ label: '', type: 'text', options: '', required: false }); drawQs(); return true; }
@@ -786,15 +827,17 @@
     if ($('mZoom')) $('mZoom').addEventListener('change', function () { $('mZoomBox').classList.toggle('hidden', !this.checked); if (this.checked && $('zStart') && !$('zStart').value && $('mStart').value) $('zStart').value = $('mStart').value + 'T09:00'; });
     $('mSave').onclick = function () {
       var btn = this;
-      var venues = $('vList') ? readVs().filter(function (v) { return v.name.trim(); }) : [];
+      var vShown = $('vList') && !$('vBlock').classList.contains('hidden');
+      var venues = vShown ? readVs().filter(function (v) { return v.name.trim(); }) : (!m && pre && pre.venues ? pre.venues.slice() : null);
       var copy = $('mCopy') && $('mCopy').value;
       var p = { id: m ? m.id : '', seriesId: $('mSeries').value, year: $('mYear').value, name: $('mName').value, startDate: $('mStart').value, endDate: $('mEnd').value,
-        venues: venues.map(function (v) {   // 2.17: contact numbers come with the usual venues
+        venues: venues === null ? undefined : venues.map(function (v) {   // 2.17: contact numbers come with the usual venues
           var pv = pre && pre.venues ? pre.venues.filter(function (x) { return x.centerId === v.centerId && String(x.name).toLowerCase() === String(v.name).trim().toLowerCase(); })[0] : null;
           if (pv) { v.contact1 = pv.contact1; v.contact2 = pv.contact2; } return v;
         }), decisionsOn: $('mDec').checked };
       if (!m && pre && pre.teamFromId) p.teamFromId = pre.teamFromId;
-      if (isNatEdit() && $('mVa')) p.venueAreas = st.va;
+      if (isNatEdit() && $('mVa') && !$('vaBlock').classList.contains('hidden')) p.venueAreas = st.va;
+      if (!vShown && !m && !st.va.length && !(venues && venues.length) && !confirm('No region, zone or field is ticked, so nobody can add venues yet. Save anyway?')) return;
       if (copy) p.copyFromId = copy; else p.questions = readQs();
       if (!copy || st.fieldsTouched) p.fieldState = st.fields;
       if (contactWarn() && !confirm('No phone, email or PH Code is asked at this meeting, so the app cannot tell when someone has come before. Save anyway?')) return;
