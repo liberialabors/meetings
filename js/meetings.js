@@ -15,7 +15,7 @@
     if (b.can.reports) out.push({ r: 'reports', l: 'Reports', i: I.chart });
     return out;
   };
-  L.hiddenRoutes = ['meeting', 'checkin', 'person', 'import', 'duplicates', 'dectypes', 'pending', 'zoom', 'zoomall', 'types', 'outreachrep'];
+  L.hiddenRoutes = ['meeting', 'checkin', 'person', 'import', 'duplicates', 'dectypes', 'pending', 'zoom', 'zoomall', 'types', 'outreachrep', 'center'];
   L.titles.zoom = 'Zoom links'; L.titles.zoomall = 'All links'; L.titles.types = 'Meeting types'; L.titles.outreachrep = 'Outreach report';
   ['meetings', 'meeting', 'checkin', 'people', 'person', 'reports', 'import', 'duplicates', 'dectypes'].forEach(function (k) {
     L.titles[k] = { meetings: 'Meetings', meeting: 'Meeting', checkin: 'Registration desk', people: 'People', person: 'Person', reports: 'Reports',
@@ -33,7 +33,7 @@
     return t;
   };
   var A = L.actions;
-  [['SERIES_ADD', 'Added a meeting type'], ['VENUE_ADD', 'Added a venue'], ['VENUE_REMOVE', 'Removed a venue'], ['SERIES_EDIT', 'Changed a meeting type'], ['VENUE_EDIT', 'Filled in venue details'], ['MEETING_ADD', 'Created a meeting'], ['MEETING_EDIT', 'Changed a meeting'],
+  [['SERIES_ADD', 'Added a meeting type'], ['VENUE_ADD', 'Added a center'], ['VENUE_REMOVE', 'Removed a center'], ['SERIES_EDIT', 'Changed a meeting type'], ['VENUE_EDIT', 'Filled in center details'], ['MEETING_ADD', 'Created a meeting'], ['MEETING_EDIT', 'Changed a meeting'],
     ['MEETING_OPEN', 'Opened a meeting'], ['MEETING_CLOSED', 'Closed a meeting'], ['MEETING_DRAFT', 'Set a meeting back to draft'], ['PERSON_ADD', 'Added a new person'],
     ['PERSON_EDIT', 'Changed a person'], ['REG_ADD', 'Registered'], ['REG_EDIT', 'Changed a registration'], ['REG_UNDO', 'Undid a registration'],
     ['DECTYPE_ADD', 'Added a decision type'], ['DECTYPE_EDIT', 'Changed a decision type'], ['DUP_FLAG', 'Flagged a duplicate'], ['DUP_DIFFERENT', 'Marked as different people'],
@@ -134,7 +134,7 @@
   }
   function pracCard(ms, open) {
     var can = S.boot.practiceCan, any = ms.some(function (m) { return m.practice; });
-    if (open && !can) return '<a class="card prac-card" href="#/meeting/' + esc(open.id) + '"><b>Practice meeting is open</b><p class="sub">For training: register made-up people at your venue. Nothing is counted.</p></a>';
+    if (open && !can) return '<a class="card prac-card" href="#/meeting/' + esc(open.id) + '"><b>Practice meeting is open</b><p class="sub">For training: register made-up people at your center. Nothing is counted.</p></a>';
     if (!can) return '';
     if (!any) return '';   // 2.15.1: nothing at the top when no practice is running; a small link sits under the list
     return '<div class="card prac-card"><b>Practice meeting is on</b><p class="sub">Registrars and leaders can practise now. Remove it when the training is over.</p>' +
@@ -143,14 +143,14 @@
   document.addEventListener('click', function (e) {
     var el = e.target.closest('[data-act=pracStart],[data-act=pracRemove],[data-act=pracInfo]'); if (!el) return;
     if (el.dataset.act === 'pracInfo') {
-      L.openSheet('Practice meeting', '<p class="sub" style="margin-top:12px">For training registrars and leaders. It adds about 190 made-up people (some on the list twice on purpose) and an open practice meeting with a venue for each center.</p>' +
+      L.openSheet('Practice meeting', '<p class="sub" style="margin-top:12px">For training registrars and leaders. It adds about 190 made-up people (some on the list twice on purpose) and an open practice meeting with a practice center for each center (and for each field that has no center yet).</p>' +
         '<p class="sub" style="margin-top:8px">Registrars sign in as usual and practise registering people. Everyone sees a yellow “Practice: not counted” bar while it runs. Nothing reaches reports, People or Excel, and one tap removes it all.</p>',
         '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" data-act="pracStart">Start practice</button>');
       return;
     }
     if (el.dataset.act === 'pracStart') {
       busy(el, true, 'Making the practice meeting…');
-      return api('practiceStart').then(function (r) { if (L.closeSheet) L.closeSheet(); toast('Practice ready: ' + r.people + ' made-up people, ' + r.venues + ' venues'); M.meetings = null; location.hash = '#/meeting/' + r.meetingId; L.route(); })
+      return api('practiceStart').then(function (r) { if (L.closeSheet) L.closeSheet(); toast('Practice ready: ' + r.people + ' made-up people, ' + r.venues + ' centers'); M.meetings = null; location.hash = '#/meeting/' + r.meetingId; L.route(); })
         .catch(function (x) { busy(el, false); toast(x.message, true); });
     }
     if (!confirm('Remove the practice meeting? All practice people and registrations go. Real data is not touched.')) return;
@@ -332,42 +332,61 @@
       var t = (M.series || []).filter(function (x) { return x.id === id; })[0]; if (!t) return;
       var n = nextOf(t, M.meetings || []), u = t.usual || null;
       var pre = { seriesId: t.id, typeName: t.name, year: n.year, name: n.name || '', startDate: n.startDate, endDate: n.startDate && u ? addDays(n.startDate, u.days) : n.startDate,
-        venues: u ? u.venues.map(function (v) { return { name: v.name, centerId: v.centerId, location: v.location, contact1: v.contact1, contact2: v.contact2 }; }) : null,
+        venues: u ? u.venues.map(function (v) { return { name: v.name, centerId: v.centerId, fieldId: v.fieldId || '', location: v.location, contact1: v.contact1, contact2: v.contact2 }; }) : null,
         decisionsOn: u ? u.decisionsOn : false, venueAreas: u ? u.venueAreas : [], copyFromId: u ? u.meetingId : '', copyName: u ? u.name : '', teamFromId: u ? u.meetingId : '', zoom: u ? u.zoom : null };
       meetingEditor(null, pre);
     }).catch(function (e) { toast(e.message, true); });
   }
   function hostMessage(m) {
     var url = L.appUrl() + '#/meeting/' + m.id;
+    var who = (m.venueAreas || []).map(function (a) { return (L.areaById(a) || {}).name || ''; }).filter(Boolean);
+    var cs = (m.venues || []).map(function (v) { return v.name + (v.field ? ' (' + v.field + ')' : ''); }).filter(function (x, i, a) { return a.indexOf(x) === i; });
     return '*LivingSeed · ' + m.name + '*\n' + m.name + ' has been created' + (m.startDate ? ' for ' + m.startDate : '') + '.\n' +
-      'Center leaders of ' + (m.venues || []).map(function (v) { return v.center || v.name; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join(', ') + ':\n' +
-      'Open LivingSeed › Meetings › ' + m.name + ', fill in your venue details and two contact numbers, then confirm your team.\n' + url;
+      (who.length ? 'Taking part: ' + who.join(', ') + '.\nField leaders: open LivingSeed › Meetings › ' + m.name + ', add your center(s) with two contact numbers, then choose and confirm the team of each center.\n'
+        : 'Centers: ' + cs.join(', ') + '.\nCenter leaders: open LivingSeed › Meetings › ' + m.name + ', check the details and two contact numbers, then confirm your team.\n') + url;
   }
   function hostShare(m) {
     var msg = hostMessage(m);
-    L.openSheet('Tell the host centers', '<p class="sub" style="margin-top:12px">Their leaders also see a notice on their Home screen. Send this to their WhatsApp group too:</p>' +
+    L.openSheet('Tell the fields', '<p class="sub" style="margin-top:12px">Their leaders also see a notice on their Home screen. Send this to their WhatsApp group too:</p>' +
       '<textarea id="hsMsg" rows="8" style="margin-top:10px;font-size:14px">' + esc(msg) + '</textarea>' +
       '<div class="share-row"><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=' + esc(encodeURIComponent(msg)) + '">WhatsApp</a><button class="btn soft" data-act="zoomCopy" data-v="' + esc(msg) + '" data-t="Message copied">Copy</button></div>',
       '<button class="btn soft" data-act="closeSheet">Done</button>');
   }
+  /** 2.20: add a center to a meeting (a new one, or one the field had before: "Use again"), or change a center's details. */
   function venueSheet(m, v) {
-    var isNew = !v.id, vfs = isNew ? (m.venueFields || []) : [];
-    L.openSheet(isNew ? 'Add a venue' : v.name, '<p class="sub" style="margin-top:12px">' + esc(m.name) + (isNew ? '' : ' · run by ' + esc(v.center || centerName(v.centerId))) + '</p>' +
+    var isNew = !v.id, vfs = isNew ? (m.venueFields || []) : [], again = isNew ? (m.centerChoices || []) : [];
+    var canRemove = !isNew && (m.canManage || (Array.isArray(m.venueCenters) && m.venueCenters.indexOf(v.centerId) >= 0));
+    L.openSheet(isNew ? 'Add a center' : v.name, '<p class="sub" style="margin-top:12px">' + esc(m.name) + (isNew ? '' : v.field ? ' · ' + esc(v.field) + ' field' : '') + '</p>' +
+      (again.length ? '<p class="l">Use again</p><p class="help" style="margin-top:0">Centers your field had before: one tap brings back the place, the contacts and last time\'s team (you confirm it).</p>' +
+        findBox('#vdAgain', 'Find a center', again.length, 8) + '<div class="list" id="vdAgain">' + again.map(function (c) {
+          return '<button class="item" data-act="venueAgain" data-id="' + esc(c.id) + '"><div class="t"><div class="n">' + esc(c.name) + '</div><div class="m">' +
+            esc([c.field, c.location, c.lastMeeting ? 'last: ' + c.lastMeeting : '', c.team ? c.team + ' on the team' : ''].filter(Boolean).join(' · ')) + '</div></div><span class="pill g">Use again</span></button>';
+        }).join('') + '</div><p class="l" style="margin-top:16px">Or a new center</p>' : '') +
       (isNew && vfs.length > 1 ? '<label class="l" for="vdField">Field</label><select id="vdField">' + vfs.map(function (f) { return '<option value="' + esc(f.id) + '">' + esc(f.name) + '</option>'; }).join('') + '</select>' : '') +
-      '<label class="l" for="vdName">Venue name</label><input id="vdName" value="' + esc(v.name) + '">' +
-      '<label class="l" for="vdLoc">Place or address</label><input id="vdLoc" value="' + esc(v.location || '') + '" placeholder="e.g. Sinkor, 12th Street">' +
+      '<label class="l" for="vdName">Center name</label><input id="vdName" value="' + esc(v.name) + '" placeholder="e.g. Women\'s Center, Duazon">' +
+      '<label class="l" for="vdLoc">Place or address</label><input id="vdLoc" value="' + esc(v.location || '') + '" placeholder="e.g. Bethel AME Church, Sinkor">' +
       '<div style="display:flex;gap:10px;flex-wrap:wrap"><div style="flex:1;min-width:150px"><label class="l" for="vdC1">Contact number 1</label><input id="vdC1" inputmode="tel" value="' + esc(v.contact1 || '') + '" placeholder="0777 123 456"></div>' +
       '<div style="flex:1;min-width:150px"><label class="l" for="vdC2">Contact number 2</label><input id="vdC2" inputmode="tel" value="' + esc(v.contact2 || '') + '" placeholder="0886 123 456"></div></div>' +
-      '<p class="help">These show on the meeting page, in the venue\'s Zoom message and on the self-registration page.</p>',
-      (!isNew && Array.isArray(m.venueCenters) && m.venueCenters.indexOf(v.centerId) >= 0 ? '<button class="btn danger" data-act="venueRemove" data-id="' + esc(v.id) + '">Remove</button>' : '<button class="btn ghost" data-act="closeSheet">Cancel</button>') + '<button class="btn" id="vdSave">' + (isNew ? 'Add venue' : 'Save') + '</button>');
+      '<p class="help">These show on the meeting page, in the center\'s Zoom message and on the self-registration page.' + (isNew ? ' Next, choose and confirm the team of this center.' : '') + '</p>',
+      (canRemove ? '<button class="btn danger" data-act="venueRemove" data-id="' + esc(v.id) + '">Remove</button>' : '<button class="btn ghost" data-act="closeSheet">Cancel</button>') + '<button class="btn" id="vdSave">' + (isNew ? 'Add center' : 'Save') + '</button>');
+    var done = function (msg) {
+      if (isNew) S.boot.venueTodo = (S.boot.venueTodo || []).filter(function (t) { return !(t.meetingId === m.id && t.need.indexOf('venues') >= 0); });
+      L.closeSheet(); toast(msg);
+      S.boot.venueTodo = (S.boot.venueTodo || []).map(function (t) { if (t.venueId === v.id) t.need = t.need.filter(function (n) { return n !== 'details'; }); return t; });
+      L.route();
+    };
+    S.sheetHandler = function (act, el) {
+      if (act !== 'venueAgain') return;
+      busy(el, true, 'Adding…');
+      api('venueAdd', m.id, { centerId: el.dataset.id, again: true }).then(function (r) { done(r.carried ? 'Added, with last time\'s team of ' + r.carried + ' (confirm it)' : 'Center added'); })
+        .catch(function (e) { busy(el, false); toast(e.message, true); });
+      return true;
+    };
     $('vdSave').onclick = function () {
       var btn = this; busy(btn, true);
       var data = { name: $('vdName').value, location: $('vdLoc').value, contact1: $('vdC1').value, contact2: $('vdC2').value };
-      (isNew ? api('venueAdd', m.id, Object.assign({ fieldId: $('vdField') ? $('vdField').value : ((vfs[0] || {}).id || '') }, data)) : api('venueDetailsSave', v.id, data)).then(function () {
-        if (isNew) S.boot.venueTodo = (S.boot.venueTodo || []).filter(function (t) { return !(t.meetingId === m.id && t.need.indexOf('venues') >= 0); });
-        L.closeSheet(); toast('Venue details saved');
-        S.boot.venueTodo = (S.boot.venueTodo || []).map(function (t) { if (t.venueId === v.id) t.need = t.need.filter(function (n) { return n !== 'details'; }); return t; });
-        L.route();
+      (isNew ? api('venueAdd', m.id, Object.assign({ fieldId: $('vdField') ? $('vdField').value : ((vfs[0] || {}).id || '') }, data)) : api('venueDetailsSave', v.id, data)).then(function (r) {
+        done(isNew ? (r && r.carried ? 'Center added, with last time\'s team (confirm it)' : 'Center added') : 'Center details saved');
       }).catch(function (e) { busy(btn, false); toast(e.message, true); });
     };
   }
@@ -398,7 +417,7 @@
         '<div class="list" id="tList">' + ts.map(function (t) {
           var n = (M.meetings || []).filter(function (m) { return m.seriesId === t.id && !m.demo && !m.practice; }).length;
           return '<button class="item' + (t.status === 'off' ? ' off' : '') + '" data-act="typeEdit" data-id="' + esc(t.id) + '"><div class="t"><div class="n">' + esc(t.name) + '</div><div class="m">' +
-            esc([FREQ_L[t.freq] + (t.freq === 'monthly' && t.day ? ' · ' + dayLabel(t.day) : ''), n + ' meeting' + (n === 1 ? '' : 's'), t.usual ? 'usual setup: ' + t.usual.name : 'no usual setup yet', t.delegates.length ? t.delegates.length + ' area' + (t.delegates.length === 1 ? '' : 's') + '/center' + (t.delegates.length === 1 ? '' : 's') + ' may create it' : ''].filter(Boolean).join(' · ')) + '</div></div>' +
+            esc([t.audience === 'women' ? 'Women only' : t.audience === 'men' ? 'Men only' : '', FREQ_L[t.freq] + (t.freq === 'monthly' && t.day ? ' · ' + dayLabel(t.day) : ''), n + ' meeting' + (n === 1 ? '' : 's'), t.usual ? 'usual setup: ' + t.usual.name : 'no usual setup yet', t.delegates.length ? t.delegates.length + ' area' + (t.delegates.length === 1 ? '' : 's') + '/center' + (t.delegates.length === 1 ? '' : 's') + ' may create it' : ''].filter(Boolean).join(' · ')) + '</div></div>' +
             (t.status === 'off' ? '<span class="pill">Hidden</span>' : '') + '</button>';
         }).join('') + '</div>' + outHTML);
     }).catch(L.failView);
@@ -499,45 +518,59 @@
     return [y + '-01-01', y + '-12-31'];
   }
   var PERIODS = [['month', 'This month'], ['lastmonth', 'Last month'], ['quarter', 'This quarter'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All time']];
+  /* 2.18–2.20: meetings added up by area (region › zone › field › center), by who they are for, for a period */
+  var AUD_T = [['', 'Everyone'], ['women', 'Women\'s meetings'], ['men', 'Men\'s meetings'], ['general', 'General']];
   L.views.outreachrep = function () {
-    var per = M.orPer || 'year', cat = M.orCat || '', pr = periodOf(per);
-    loading('Adding up the outreaches…');
-    Promise.all([api('outreachReport', { from: pr[0], to: pr[1], category: cat }), loadCats()]).then(function (r) {
+    var per = M.orPer || 'year', all = !!M.orAll, aud = M.orAud || '', cat = all ? '' : (M.orCat || ''), pr = periodOf(per);
+    setTitle(all ? 'Meetings by area' : 'Outreach report');
+    loading('Adding up the meetings…');
+    Promise.all([api('outreachReport', { from: pr[0], to: pr[1], category: cat, audience: aud, all: all }), loadCats()]).then(function (r) {
       var d = r[0]; M.orData = d;
       var num = function (t) { return t ? t.meetings + ' meeting' + (t.meetings === 1 ? '' : 's') + ' · ' + t.people + ' people (' + t.male + ' M · ' + t.female + ' F) · ' + t.newcomers + ' first-timers' + (t.children ? ' · ' + t.children + ' children' : '') : ''; };
       var mRow = function (m) { return '<a class="or-m" href="#/meeting/' + esc(m.id) + '"><b>' + esc(m.name) + '</b><span>' + esc([m.date, m.category, m.countOnly ? m.children + ' children' : m.people + ' people · ' + m.newcomers + ' first-timers'].filter(Boolean).join(' · ')) + '</span></a>'; };
-      var vNode = function (v) {   // 2.19: a meeting center (venue) in the field
-        return '<details class="or-n or-venue"><summary><b>' + esc(v.name) + '</b><span class="or-lv">' + esc(v.center ? 'venue · ' + v.center : 'venue') + '</span><span class="or-t">' + esc(num(v.t)) + '</span></summary>' + v.meetings.map(mRow).join('') + '</details>';
+      var vNode = function (v) {   // 2.20: a center in the field (the same center from meeting to meeting)
+        return '<details class="or-n or-venue"><summary><b>' + esc(v.name) + '</b><span class="or-lv">center</span><span class="or-t">' + esc(num(v.t)) + '</span></summary>' +
+          (v.centerId ? '<a class="or-m" href="#/center/' + esc(v.centerId) + '"><b>Open the center</b><span>Every meeting held there</span></a>' : '') + v.meetings.map(mRow).join('') + '</details>';
       };
       var node = function (n) {
         return '<details class="or-n or-' + n.level + '"><summary><b>' + esc(n.name) + '</b><span class="or-lv">' + n.level + '</span><span class="or-t">' + esc(num(n.t)) + '</span></summary>' +
           (n.kids ? n.kids.map(node).join('') : n.venues ? n.venues.map(vNode).join('') : (n.meetings || []).map(mRow).join('')) + '</details>';
       };
+      var tNode = function (t) {
+        var tt = { meetings: t.meetings.length, people: t.people, male: t.male, female: t.female, newcomers: t.newcomers, children: t.children };
+        return '<details class="or-n"><summary><b>' + esc(t.name) + '</b><span class="or-lv">' + (t.audience === 'women' ? 'women only' : t.audience === 'men' ? 'men only' : 'general') + '</span><span class="or-t">' + esc(num(tt)) + '</span></summary>' +
+          t.meetings.map(mRow).join('') + '</details>';
+      };
+      var what = all ? 'Meetings' : 'Outreaches';
       view('<div class="chips rtabs">' + PERIODS.map(function (x) { return '<button class="ch' + (per === x[0] ? ' on' : '') + '" data-act="orPer" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' +
-        '<div class="chips" style="margin-top:8px"><button class="ch' + (!cat ? ' on' : '') + '" data-act="orCat" data-v="">All outreaches</button>' + d.cats.map(function (c) { return '<button class="ch' + (cat === c.id ? ' on' : '') + '" data-act="orCat" data-v="' + esc(c.id) + '">' + esc(c.name) + '</button>'; }).join('') + '</div>' +
-        '<div class="mcards"><div class="mc"><span>Outreaches held</span><b>' + d.total.meetings + '</b></div><div class="mc"><span>People</span><b>' + d.total.people + '</b><small>' + d.total.male + ' M · ' + d.total.female + ' F</small></div>' +
+        '<div class="chips" style="margin-top:8px"><button class="ch' + (!all ? ' on' : '') + '" data-act="orAll" data-v="">Outreaches</button><button class="ch' + (all ? ' on' : '') + '" data-act="orAll" data-v="1">All meetings</button>' +
+          '<span style="width:10px"></span>' + AUD_T.map(function (x) { return '<button class="ch' + (aud === x[0] ? ' on' : '') + '" data-act="orAud" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' +
+        (!all ? '<div class="chips" style="margin-top:8px"><button class="ch' + (!cat ? ' on' : '') + '" data-act="orCat" data-v="">All outreaches</button>' + d.cats.map(function (c) { return '<button class="ch' + (cat === c.id ? ' on' : '') + '" data-act="orCat" data-v="' + esc(c.id) + '">' + esc(c.name) + '</button>'; }).join('') + '</div>' : '') +
+        '<div class="mcards"><div class="mc"><span>' + what + ' held</span><b>' + d.total.meetings + '</b></div><div class="mc"><span>People</span><b>' + d.total.people + '</b><small>' + d.total.male + ' M · ' + d.total.female + ' F</small></div>' +
         '<div class="mc"><span>First-timers</span><b>' + d.total.newcomers + '</b></div><div class="mc"><span>Children (numbers)</span><b>' + d.total.children + '</b></div></div>' +
-        (d.byCategory.length > 1 ? '<div class="card" style="margin-top:12px"><b>By who it was for</b>' + table(['Outreach', 'Meetings', 'People', 'Children'], d.byCategory.map(function (b) { return [b.name, b.meetings, b.people, b.children]; })) + '</div>' : '') +
-        '<div class="card" style="margin-top:12px"><div class="rhead"><b>By region, zone and field</b><button class="btn soft mini" data-act="orExcel">' + I.download + 'Excel</button></div>' +
-        (d.regions.length || d.notPlaced ? findBox('#orTree', 'Find a region, zone, field or meeting', 99, 1) + '<div id="orTree">' + d.regions.map(node).join('') + (d.notPlaced ? '<details class="or-n"><summary><b>Not placed in a field</b><span class="or-t">' + esc(num(d.notPlaced.t)) + '</span></summary>' + (d.notPlaced.venues || []).map(vNode).join('') + '</details>' : '') + '</div>'
-          : '<p class="sub" style="margin-top:8px">No outreaches in this period.</p>') + '</div>');
+        (!all && d.byCategory.length > 1 ? '<div class="card" style="margin-top:12px"><b>By who it was for</b>' + table(['Outreach', 'Meetings', 'People', 'Children'], d.byCategory.map(function (b) { return [b.name, b.meetings, b.people, b.children]; })) + '</div>' : '') +
+        ((d.byType || []).length ? '<div class="card" style="margin-top:12px"><b>By meeting type</b><p class="sub" style="margin:2px 0 6px">Every meeting of each type, wherever its centers were.</p>' + d.byType.map(tNode).join('') + '</div>' : '') +
+        '<div class="card" style="margin-top:12px"><div class="rhead"><b>By region, zone, field and center</b><button class="btn soft mini" data-act="orExcel">' + I.download + 'Excel</button></div>' +
+        (d.regions.length || d.notPlaced ? findBox('#orTree', 'Find a region, zone, field, center or meeting', 99, 1) + '<div id="orTree">' + d.regions.map(node).join('') + (d.notPlaced ? '<details class="or-n"><summary><b>Not placed in a field</b><span class="or-t">' + esc(num(d.notPlaced.t)) + '</span></summary>' + (d.notPlaced.venues || []).map(vNode).join('') + '</details>' : '') + '</div>'
+          : '<p class="sub" style="margin-top:8px">No ' + what.toLowerCase() + ' in this period.</p>') + '</div>');
     }).catch(L.failView);
   };
   function orExcel() {
     var d = M.orData; if (!d) return;
+    var aud = function (m) { return m.audience === 'women' ? 'Women only' : m.audience === 'men' ? 'Men only' : 'General'; };
     var rows = [], walk = function (n, path) {
       var pth = path.concat([n.name]);
       if (n.kids) n.kids.forEach(function (k) { walk(k, pth); });
-      else (n.venues || []).forEach(function (v) { v.meetings.forEach(function (m) { rows.push([pth[0] || '', pth[1] || '', pth[2] || '', v.name, v.center, m.name, m.date, m.category, m.people, m.male, m.female, m.newcomers, m.children]); }); });
+      else (n.venues || []).forEach(function (v) { v.meetings.forEach(function (m) { rows.push([pth[0] || '', pth[1] || '', pth[2] || '', v.name, m.name, m.type, aud(m), m.date, m.category, m.people, m.male, m.female, m.newcomers, m.children]); }); });
     };
     d.regions.forEach(function (r) { walk(r, []); });
-    if (d.notPlaced) (d.notPlaced.venues || []).forEach(function (v) { v.meetings.forEach(function (m) { rows.push(['Not placed', '', '', v.name, v.center, m.name, m.date, m.category, m.people, m.male, m.female, m.newcomers, m.children]); }); });
-    downloadXlsx('Outreaches ' + (d.from || '') + ' to ' + (d.to || ''), ['Region', 'Zone', 'Field', 'Meeting center (venue)', 'Run by', 'Outreach', 'Date', 'For', 'People', 'Men', 'Women', 'First-timers', 'Children (numbers)'], rows);
+    if (d.notPlaced) (d.notPlaced.venues || []).forEach(function (v) { v.meetings.forEach(function (m) { rows.push(['Not placed', '', '', v.name, m.name, m.type, aud(m), m.date, m.category, m.people, m.male, m.female, m.newcomers, m.children]); }); });
+    downloadXlsx((d.all ? 'Meetings ' : 'Outreaches ') + (d.from || '') + ' to ' + (d.to || ''), ['Region', 'Zone', 'Field', 'Center', 'Meeting', 'Type', 'For', 'Date', 'Category', 'People', 'Men', 'Women', 'First-timers', 'Children (numbers)'], rows);
   }
 
   function typeSheet(id) {
     var t = (M.series || []).filter(function (x) { return x.id === id; })[0] || { id: '', name: '', short: '', freq: 'yearly', day: '', setupFrom: '', delegates: [], status: 'active' };
-    var st = { freq: t.freq, dl: t.delegates.slice() };
+    var st = { freq: t.freq, dl: t.delegates.slice(), aud: t.audienceSet ? t.audience : '' };
     var ms = (M.meetings || []).filter(function (m) { return m.seriesId === t.id && !m.demo && !m.practice; });
     var g = L.geo(), areas = g.areas.filter(function (a) { return (a.level === 'zone' || a.level === 'field') && a.status !== 'off'; })
       .sort(function (a, b) { return L.areaPath(a.id).localeCompare(L.areaPath(b.id)); });
@@ -546,27 +579,31 @@
     var body = function () {
       return '<label class="l" for="tName">Name</label><input id="tName" value="' + esc(t.name) + '" placeholder="e.g. Men Summit">' +
         '<label class="l" for="tShort">Short name <span class="sub">(optional)</span></label><input id="tShort" value="' + esc(t.short && t.short !== t.name ? t.short : '') + '" placeholder="e.g. MLR" maxlength="16">' +
+        '<label class="l">Who it is for</label><div class="chips">' + [['women', 'Women only'], ['men', 'Men only'], ['general', 'Everyone (general)']].map(function (a) { var on = (st.aud || t.audience || 'general') === a[0]; return '<button type="button" class="ch' + (on ? ' on' : '') + '" data-act="tAud" data-v="' + a[0] + '">' + a[1] + '</button>'; }).join('') + '</div>' +
+        '<p class="help">Reports add up women\'s, men\'s and general meetings. At a women only (or men only) meeting the desk asks before registering a man (or a woman).</p>' +
         '<label class="l">How often</label><div class="chips">' + Object.keys(FREQ_L).map(function (k) { return '<button type="button" class="ch' + (st.freq === k ? ' on' : '') + '" data-act="tFreq" data-v="' + k + '">' + FREQ_L[k] + '</button>'; }).join('') + '</div>' +
         (st.freq === 'monthly' ? '<label class="l">Usual day</label><div style="display:flex;gap:8px"><select id="tWeek">' + WEEKS.map(function (w) { return '<option value="' + w[0] + '"' + (dp[0] === w[0] ? ' selected' : '') + '>' + w[1] + '</option>'; }).join('') + '</select>' +
           '<select id="tWday">' + WDAYS.map(function (d, i) { return '<option value="' + i + '"' + (Number(dp[1]) === i ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select></div>' : '') +
         (t.id ? '<label class="l" for="tSetup">Usual setup</label><select id="tSetup"><option value="">— none yet —</option>' + ms.map(function (m) { return '<option value="' + esc(m.id) + '"' + (t.setupFrom === m.id ? ' selected' : '') + '>' + esc(m.short) + '</option>'; }).join('') + '</select>' +
-          '<p class="help">A new meeting of this type starts with that meeting\'s venues, contact numbers, details asked, extra questions, decisions, Zoom time and teams.</p>' : '<p class="help" style="margin-top:12px">After the first meeting of this type, choose it as the usual setup.</p>') +
+          '<p class="help">A new meeting of this type starts with that meeting\'s centers, contact numbers, details asked, extra questions, decisions, Zoom time and teams.</p>' : '<p class="help" style="margin-top:12px">After the first meeting of this type, choose it as the usual setup.</p>') +
         '<label class="l">Zones and fields that may also create it</label><p class="help" style="margin-top:0">Their leaders create and host it for their own centers only. Leave all off for national only.</p>' +
         (areas.length ? findBox('#tAreas', 'Find a zone or field', areas.length, 9) + '<div class="chips" id="tAreas">' + areas.map(function (a) { return '<button type="button" class="ch' + (st.dl.indexOf(a.id) >= 0 ? ' on' : '') + '" data-act="tDl" data-id="' + esc(a.id) + '" title="' + esc(L.areaPath(a.id)) + '">' + esc(a.name) + ' <span class="sub" style="font-size:11px">' + (a.level === 'zone' ? 'zone' : 'field') + '</span></button>'; }).join('') + '</div>'
-          : '<p class="sub">No zones or fields yet (Centers › Structure).</p>') +
-        '<label class="l">Centers that may create it</label><p class="help" style="margin-top:0">For an exclusive meeting: only the leaders of the centers ticked here may create it, at their own center.</p>' +
-        findBox('#tCenters', 'Find a center', cents.length, 9) + '<div class="chips" id="tCenters">' + cents.map(function (c) { return '<button type="button" class="ch' + (st.dl.indexOf(c.id) >= 0 ? ' on' : '') + '" data-act="tDl" data-id="' + esc(c.id) + '">' + esc(c.name) + '</button>'; }).join('') + '</div>' +
+          : '<p class="sub">No zones or fields yet (Structure).</p>') +
+        (cents.length ? '<label class="l">Centers that may create it</label><p class="help" style="margin-top:0">For an exclusive meeting: only the leaders of the centers ticked here may create it, at their own center.</p>' +
+        findBox('#tCenters', 'Find a center', cents.length, 9) + '<div class="chips" id="tCenters">' + cents.map(function (c) { return '<button type="button" class="ch' + (st.dl.indexOf(c.id) >= 0 ? ' on' : '') + '" data-act="tDl" data-id="' + esc(c.id) + '">' + esc(c.name) + '</button>'; }).join('') + '</div>' : '') +
         (t.id ? '<label class="check" style="margin-top:16px"><input type="checkbox" id="tOff"' + (t.status === 'off' ? ' checked' : '') + '><span>Hide this type<small>Its meetings stay. It is no longer offered for new meetings.</small></span></label>' : '');
     };
     L.openSheet(t.id ? t.name : 'New meeting type', body(), '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="tSave">' + (t.id ? 'Save' : 'Add type') + '</button>');
     var keep = function () { t.name = $('tName').value; t.short = $('tShort').value; if ($('tWeek')) dp = [$('tWeek').value, $('tWday').value]; if ($('tSetup')) t.setupFrom = $('tSetup').value; };
     S.sheetHandler = function (act, el) {
       if (act === 'tFreq') { keep(); st.freq = el.dataset.v; $('sheetBody').innerHTML = body(); return true; }
+      if (act === 'tAud') { keep(); st.aud = el.dataset.v; $('sheetBody').innerHTML = body(); return true; }
       if (act === 'tDl') { var i = st.dl.indexOf(el.dataset.id); if (i >= 0) st.dl.splice(i, 1); else st.dl.push(el.dataset.id); el.classList.toggle('on'); return true; }
     };
     $('tSave').onclick = function () {
       keep(); var btn = this; busy(btn, true);
       var p = { id: t.id, name: t.name, short: t.short || t.name, freq: st.freq, day: st.freq === 'monthly' ? dp.join('-') : '', delegates: st.dl };
+      if (st.aud) p.audience = st.aud;
       if ($('tSetup')) p.setupFrom = t.setupFrom;
       if ($('tOff')) p.status = $('tOff').checked ? 'off' : 'active';
       api('seriesSave', p).then(function () { L.closeSheet(); toast('Saved'); M.series = null; L.route(); }).catch(function (e) { busy(btn, false); toast(e.message, true); });
@@ -574,6 +611,31 @@
   }
 
   /* ================= one meeting ================= */
+  /* ---------- 2.20: one center's page: its contacts and leaders, and every meeting held there ---------- */
+  L.views.center = function (id) {
+    loading();
+    api('centerHistory', id).then(function (c) {
+      setTitle(c.name, c.field);
+      var cts = [c.contact1, c.contact2].filter(Boolean);
+      var STL = { draft: ['Draft', 'a'], open: ['Open', 'g'], closed: ['Closed', ''] };
+      view('<div class="card"><div style="display:flex;align-items:flex-start;gap:10px"><div style="flex:1;min-width:0"><h2>' + esc(c.name) + '</h2><p class="sub">' + esc([c.field, c.location].filter(Boolean).join(' · ')) + '</p></div>' +
+          (c.status !== 'active' ? '<span class="pill r">Switched off</span>' : '') + '</div>' +
+          (cts.length ? '<p class="sub" style="margin-top:8px">Contacts: ' + cts.map(function (x) { return '<a href="tel:' + esc(x) + '">' + esc(x) + '</a>'; }).join(', ') + '</p>' : '') +
+          '<p class="sub" style="margin-top:4px">Center leader: ' + (c.leaders.length ? c.leaders.map(function (l) { return esc(l.name) + (l.phone ? ' (<a href="tel:' + esc(l.phone) + '">' + esc(l.phone) + '</a>)' : ''); }).join(', ') : 'none chosen yet') + '</p>' +
+          '<div class="mcards" style="margin-top:12px"><div class="mc"><span>Meetings held here</span><b>' + c.meetings.length + '</b><small>&nbsp;</small></div><div class="mc"><span>Registrations in all</span><b>' + c.total + '</b><small>&nbsp;</small></div></div>' +
+          (c.canEdit ? '<div class="acts"><button class="btn ghost" data-act="centerEdit" data-id="' + esc(c.id) + '">Edit the center</button></div>' : '') + '</div>' +
+        '<p class="group-h">Meetings here, newest first</p>' +
+        (c.meetings.length ? c.meetings.map(function (x) {
+          var st = STL[x.status] || ['', ''];
+          return '<div class="card" style="margin-top:10px"><div style="display:flex;align-items:center;gap:10px"><a style="flex:1;min-width:0" href="#/meeting/' + esc(x.meetingId) + '"><b>' + esc(x.name) + '</b><span class="sub" style="display:block">' + esc([x.date, x.venue !== c.name ? x.venue : '', x.location].filter(Boolean).join(' · ')) + '</span></a><span class="pill ' + st[1] + '">' + st[0] + '</span></div>' +
+            '<p style="margin-top:8px">' + (x.children !== null ? '<b>' + x.children + '</b> children' : '<b>' + x.total + '</b> registered · ' + x.male + ' men · ' + x.female + ' women · ' + x.newcomers + ' first time') + '</p>' +
+            (x.registrars.length ? '<p class="sub">Registered by: ' + x.registrars.map(function (r) { return esc(r.name) + ' (' + r.n + ')'; }).join(', ') + '</p>' : '') +
+            (x.team.length ? '<p class="sub">Team: ' + esc(x.team.join(', ')) + '</p>' : '') +
+            (c.canExport && x.total && x.children === null ? '<div class="acts" style="margin-top:8px"><button class="btn soft mini" data-act="exportMeeting" data-id="' + esc(x.meetingId) + '" data-c="' + esc(c.id) + '">' + I.download + 'Excel</button></div>' : '') + '</div>';
+        }).join('') : '<div class="hint">No meeting here yet.</div>'));
+    }).catch(fail);
+  };
+
   L.views.meeting = function (id) {
     loading();
     L.fresh('meeting:' + id, function () {
@@ -590,7 +652,7 @@
       if (has('rep.export') && !isPrac(m.id)) acts.push('<button class="btn soft" data-act="exportMeeting" data-id="' + esc(m.id) + '">' + I.download + 'Excel</button>');
       if (String(m.id).indexOf('DEMO-') !== 0 && !isPrac(m.id) && (has('meetings.edit') || has('meetings.assign') || (S.boot.zoomTodo || []).some(function (t) { return t.meetingId === m.id; }))) acts.push('<a class="btn soft" href="#/zoom/' + esc(m.id) + '">' + I.video + 'Zoom</a>');
       if (m.canManage) acts.push('<button class="btn ghost" data-act="editMeeting" data-id="' + esc(m.id) + '">Edit</button>');
-      if (m.canManage && m.status !== 'closed' && !isPrac(m.id) && String(m.id).indexOf('DEMO-') !== 0) acts.push('<button class="btn ghost" data-act="hostShare" data-id="' + esc(m.id) + '">' + I.share + 'Tell the host centers</button>');
+      if (m.canManage && m.status !== 'closed' && !isPrac(m.id) && String(m.id).indexOf('DEMO-') !== 0) acts.push('<button class="btn ghost" data-act="hostShare" data-id="' + esc(m.id) + '">' + I.share + 'Tell the fields</button>');
       if (has('reg.import') && !isPrac(m.id)) acts.push('<a class="btn ghost" href="#/import/' + esc(m.id) + '">' + I.upload + 'Import list</a>');
       if (has('meetings.open') || m.canManage) {
         if (m.status === 'draft') acts.push('<button class="btn" data-act="setStatus" data-v="open" data-id="' + esc(m.id) + '">Open meeting</button>');
@@ -598,24 +660,24 @@
         if (m.status === 'closed') acts.push('<button class="btn ghost" data-act="setStatus" data-v="open" data-id="' + esc(m.id) + '">Reopen</button>');
       }
       view(pracBar(m.id) + '<div class="card"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><h2>' + esc(m.name) + '</h2><p class="sub">' +
-        esc([m.startDate && (m.startDate + (m.endDate && m.endDate !== m.startDate ? ' to ' + m.endDate : '')), m.decisionsOn ? 'Decisions recorded' : ''].filter(Boolean).join(' · ')) + '</p></div><span class="pill ' + st[1] + '">' + st[0] + '</span></div>' +
+        esc([m.startDate && (m.startDate + (m.endDate && m.endDate !== m.startDate ? ' to ' + m.endDate : '')), m.audience === 'women' ? 'Women only' : m.audience === 'men' ? 'Men only' : '', m.decisionsOn ? 'Decisions recorded' : ''].filter(Boolean).join(' · ')) + '</p></div><span class="pill ' + st[1] + '">' + st[0] + '</span></div>' +
         (m.outreach ? '<p class="sub" style="margin-top:6px">Outreach · ' + esc(m.outreach.category) + ' · ' + esc(m.outreach.area) + '</p>' + (m.outreach.description ? '<p style="margin-top:6px;font-size:14.5px">' + esc(m.outreach.description) + '</p>' : '') : '') +
-        (m.venueAreas && m.venueAreas.length ? '<p class="sub" style="margin-top:6px">Venues added by: ' + esc(m.venueAreas.map(function (a) { return (L.geo().areas.filter(function (x) { return x.id === a; })[0] || {}).name || ''; }).filter(Boolean).join(', ')) + '</p>' : '') +
-        '<p class="l">Venues</p>' + (m.venues.length ? '<div class="venues">' + m.venues.map(function (v) {
+        (m.venueAreas && m.venueAreas.length ? '<p class="sub" style="margin-top:6px">Taking part (they add their centers): ' + esc(m.venueAreas.map(function (a) { return (L.geo().areas.filter(function (x) { return x.id === a; })[0] || {}).name || ''; }).filter(Boolean).join(', ')) + '</p>' : '') +
+        '<p class="l">Centers</p>' + (m.venues.length ? '<div class="venues">' + m.venues.map(function (v) {
           var mine = m.myVenues.indexOf(v.id) >= 0 && m.myVenues.length < m.venues.length;
           var cts = [v.contact1, v.contact2].filter(Boolean), needD = v.canEdit && !cts.length && m.status !== 'closed';
-          return '<div class="venue"><span class="vdot" aria-hidden="true"></span><div style="flex:1;min-width:0"><b>' + esc(v.name) + '</b>' + (mine ? ' <span class="pill g">You</span>' : '') +
+          return '<div class="venue"><span class="vdot" aria-hidden="true"></span><div style="flex:1;min-width:0">' + (v.canEdit || m.canManage || isNatEdit() || (has('rep.center') && m.myCenters.indexOf(v.centerId) >= 0) ? '<a href="#/center/' + esc(v.centerId) + '"><b>' + esc(v.name) + '</b></a>' : '<b>' + esc(v.name) + '</b>') + (mine ? ' <span class="pill g">You</span>' : '') +
             (!v.teamOk && (v.canEdit || m.canManage) && m.status !== 'closed' ? ' <span class="pill a">Team not confirmed</span>' : '') +
-            '<span class="vs">' + esc([v.location, 'run by ' + (v.center || centerName(v.centerId))].filter(Boolean).join(' · ')) + '</span>' +
+            '<span class="vs">' + esc([v.location, v.field ? v.field + ' field' : (v.center && v.center !== v.name ? v.center : '')].filter(Boolean).join(' · ')) + '</span>' +
             (cts.length ? '<span class="vs">Contacts: ' + cts.map(function (c) { return '<a href="tel:' + esc(c) + '">' + esc(c) + '</a>'; }).join(', ') + '</span>' : '') + '</div>' +
             (v.canEdit && m.status !== 'closed' ? '<button class="btn ' + (needD && !isNatEdit() ? 'warnb' : 'ghost') + ' mini" data-act="venueEdit" data-id="' + esc(v.id) + '">' + (needD && !isNatEdit() ? 'Fill in details' : 'Edit') + '</button>' : '') + '</div>';
-        }).join('') + '</div>' : '<p class="sub">No venues yet.' + (m.canManage ? ' Tap Edit to add them.' : '') + '</p>') +
-        (Array.isArray(m.venueCenters) && m.venueCenters.length ? '<button class="btn soft" style="margin-top:10px" data-act="venueNew">' + I.plus + 'Add a venue in my area</button>' : '') +
+        }).join('') + '</div>' : '<p class="sub">No centers yet.' + ((m.venueFields || []).length ? ' Add your center below.' : m.canManage ? ' Tap Edit to add them.' : '') + '</p>') +
+        ((m.venueFields || []).length || (Array.isArray(m.venueCenters) && m.venueCenters.length) ? '<button class="btn soft" style="margin-top:10px" data-act="venueNew">' + I.plus + 'Add a center' + ((m.centerChoices || []).length ? ' (or use one again)' : '') + '</button>' : '') +
         (m.questions.length ? '<p class="l">Extra questions</p><p class="sub">' + m.questions.map(function (q) { return esc(q.label); }).join(' · ') + '</p>' : '') + '</div>' +
         (m.countOnly ? countsCard(m) : rep ? cardsHTML(rep) + '<div id="mRA"></div>' : '') +
         (notOnTeam ? '<div class="state warn" style="margin-top:12px">You are not on the team for this meeting. Your Center Leader chooses who works the registration desk.</div>' : '') +
         '<div class="acts">' + acts.join('') + '</div>' +
-        (m.status === 'draft' && (has('meetings.open') || m.canManage) ? '<p class="help" style="margin-top:10px">Registrars see the meeting once it is open. The host centers\' leaders can already fill in their venue details and confirm their team.</p>' : '') +
+        (m.status === 'draft' && (has('meetings.open') || m.canManage) ? '<p class="help" style="margin-top:10px">Registrars see the meeting once it is open. The fields taking part can already add their centers and confirm their teams.</p>' : '') +
         (isNatEdit() && !isPrac(m.id) && String(m.id).indexOf('DEMO-') !== 0 && (M.series || []).some(function (t) { return t.id === m.seriesId && t.setupFrom !== m.id; }) ? '<p style="margin-top:10px"><button class="linkbtn" data-act="typeUsual" data-id="' + esc(m.id) + '" data-s="' + esc(m.seriesId) + '">Use this meeting as the usual setup for ' + esc(((M.series || []).filter(function (t) { return t.id === m.seriesId; })[0] || {}).name || 'its type') + '</button></p>' : '') +
         '<div id="mRec"></div><div id="mExtra"></div>' + closeBtn);
       if (rep && !m.countOnly) { M.raAll = false; drawRegistrars(rep, 'mRA', '', true); }
@@ -630,43 +692,45 @@
     var isDemoId = function (id) { return String(id || '').indexOf('DEMO-') === 0; };
     var demoM = !!(m && isDemoId(m.id));
     var ms = (M.meetings || []).filter(function (x) { return (!m || x.id !== m.id) && isDemoId(x.id) === demoM; });
-    var st = { venues: m ? m.venues.map(function (v) { return { id: v.id, name: v.name, centerId: v.centerId, location: v.location }; }) : pre && pre.venues ? pre.venues.slice() : [], questions: m ? m.questions.map(function (q) { return { id: q.id, label: q.label, type: q.type, options: q.options.join('\n'), required: q.required, orig: q.options.slice() }; }) : [] };
+    var st = { venues: m ? m.venues.map(function (v) { return { id: v.id, name: v.name, centerId: v.centerId, fieldId: v.fieldId || '', location: v.location }; }) : pre && pre.venues ? pre.venues.slice() : [], questions: m ? m.questions.map(function (q) { return { id: q.id, label: q.label, type: q.type, options: q.options.join('\n'), required: q.required, orig: q.options.slice() }; }) : [] };
     st.va = m && m.venueAreas ? m.venueAreas.slice() : pre && pre.venueAreas ? pre.venueAreas.slice() : [];   // 2.19
     st.fields = {}; FIELDS.forEach(function (f) { st.fields[f[0]] = (m && m.fieldState && m.fieldState[f[0]]) || (LOCKED.indexOf(f[0]) >= 0 ? 'req' : 'ask'); });
     var allC = (S.cache.centers || []).filter(function (c) { return (c.status === 'active' && isDemoId(c.id) === demoM) || st.venues.some(function (v) { return v.centerId === c.id; }); });
-    // 2.17: types I may create; a zone or field leader only gets their own centers
+    // 2.17: types I may create; a zone or field leader only gets their own fields
     var myTypes = (M.series || []).filter(function (s2) { return (m && s2.id === m.seriesId) || s2.canCreate; });
-    if (!isNatEdit()) {
+    var cf = L.geo().centerFields || {};
+    var fieldOfC = function (cid) { return (cf[cid] || []).filter(function (f) { return L.areaPath(f); })[0] || ''; };
+    // 2.20: each center belongs to a field; a new one is made in the field it is typed for (or the one of that name is used again)
+    var allF = [];
+    if (isNatEdit()) allF = (L.geo().areas || []).filter(function (a) { return a.level === 'field' && a.status !== 'off' && isDemoId(a.id) === demoM; }).map(function (a) { return a.id; });
+    else {
+      myTypes.forEach(function (s2) { (s2.fieldsAllowed || []).forEach(function (f) { if (allF.indexOf(f.id) < 0) allF.push(f.id); }); (s2.centersAllowed || []).forEach(function (c) { var f = fieldOfC(c); if (f && allF.indexOf(f) < 0) allF.push(f); }); });
       var okC = {}; myTypes.forEach(function (s2) { (s2.centersAllowed || []).forEach(function (c) { okC[c] = 1; }); });
-      allC = allC.filter(function (c) { return okC[c.id]; });
-      st.venues = st.venues.filter(function (v) { return okC[v.centerId]; });
+      st.venues = st.venues.filter(function (v) { return okC[v.centerId] || allF.indexOf(v.fieldId || fieldOfC(v.centerId)) >= 0; });
     }
-    if (!m && !st.venues.length && !isNatEdit()) st.venues = allC.map(function (c) { return { name: c.name, centerId: c.id, location: '' }; });
-    // 2.19.1: no "Run by". The venue's field decides; the field's own center runs it. A field is asked only when there are several.
-    var gcs = {}; allC.forEach(function (c) { gcs[c.id] = c; });
-    var allF = []; allC.forEach(function (c) { (c.fields || []).forEach(function (f) { if (allF.indexOf(f) < 0 && L.areaPath(f)) allF.push(f); }); });
     allF.sort(function (a, b) { return L.areaPath(a).localeCompare(L.areaPath(b)); });
-    var fieldOfC = function (cid) { return ((gcs[cid] || {}).fields || []).filter(function (f) { return allF.indexOf(f) >= 0; })[0] || ''; };
-    var centerOfF = function (f) { return allC.filter(function (c) { return (c.fields || []).indexOf(f) >= 0; }).sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (c) { return c.id; })[0] || ''; };
-    var noFields = !allF.length && allC.length > 1;   // centers not placed in fields yet: ask which center, as before
+    var noFields = !allF.length && allC.length > 0;   // an older setup: centers not placed in fields — ask which center
+    st.venues.forEach(function (v) { if (!v.fieldId) v.fieldId = fieldOfC(v.centerId); });
+    if (!m && !st.venues.length && !isNatEdit() && (allF.length || allC.length)) st.venues = [{ name: '', centerId: noFields && allC.length === 1 ? allC[0].id : '', fieldId: allF[0] || '', location: '' }];   // a row ready to type the center in
     var vRow = function (v, i) {
-      var cid = v.centerId || (allF.length ? centerOfF(allF[0]) : (allC[0] || {}).id) || '', fid = fieldOfC(cid);
-      return '<div class="card vrow" style="margin-top:8px;padding:10px 12px"><div style="display:flex;gap:8px"><input class="vname" list="vSug" autocomplete="off" placeholder="Venue, e.g. Women\'s Hall, Sinkor" value="' + esc(v.name) + '">' +
-        '<button type="button" class="btn danger" data-act="vDel" data-i="' + i + '" aria-label="Remove venue">' + I.x + '</button></div>' +
-        (allF.length > 1 ? '<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><span class="sub" style="flex:none;font-size:13px">Field</span><select class="vfield" aria-label="Field of this venue">' + allF.map(function (f) { return '<option value="' + esc(f) + '"' + (f === fid ? ' selected' : '') + '>' + esc(L.areaPath(f)) + '</option>'; }).join('') + '</select></div>'
-          : noFields ? '<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><span class="sub" style="flex:none;font-size:13px">Center</span><select class="vpick">' + allC.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === cid ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select></div>' : '') +
-        '<input type="hidden" class="vcenter" value="' + esc(cid) + '">' +
+      var fid = v.fieldId || allF[0] || '';
+      return '<div class="card vrow" style="margin-top:8px;padding:10px 12px"><div style="display:flex;gap:8px"><input class="vname" list="vSug" autocomplete="off" placeholder="Center, e.g. Women\'s Center, Sinkor" value="' + esc(v.name) + '">' +
+        '<button type="button" class="btn danger" data-act="vDel" data-i="' + i + '" aria-label="Remove center">' + I.x + '</button></div>' +
+        (allF.length > 1 ? '<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><span class="sub" style="flex:none;font-size:13px">Field</span><select class="vfield" aria-label="Field of this center">' + allF.map(function (f) { return '<option value="' + esc(f) + '"' + (f === fid ? ' selected' : '') + '>' + esc(L.areaPath(f)) + '</option>'; }).join('') + '</select></div>'
+          : noFields && allC.length > 1 ? '<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><span class="sub" style="flex:none;font-size:13px">Center</span><select class="vpick">' + allC.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === v.centerId ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select></div>' : '') +
+        '<input type="hidden" class="vcenter" value="' + esc(v.centerId || (noFields && allC.length === 1 ? allC[0].id : '')) + '"><input type="hidden" class="vfid" value="' + esc(fid) + '"><input type="hidden" class="vname0" value="' + esc(v.name) + '">' +
         '<input class="vloc" placeholder="Place or address (optional)" value="' + esc(v.location || '') + '" style="margin-top:8px"><input type="hidden" class="vid" value="' + esc(v.id || '') + '"></div>';
     };
     var readVs = function () {
       return Array.prototype.map.call($('vList').querySelectorAll('.vrow'), function (el) {
-        var cid = el.querySelector('.vcenter').value, vf = el.querySelector('.vfield'), vp = el.querySelector('.vpick');
+        var cid = el.querySelector('.vcenter').value, vf = el.querySelector('.vfield'), vp = el.querySelector('.vpick'), fid = vf ? vf.value : el.querySelector('.vfid').value;
+        var name = el.querySelector('.vname').value;
         if (vp) cid = vp.value;
-        else if (vf && fieldOfC(cid) !== vf.value) cid = centerOfF(vf.value);
-        return { id: el.querySelector('.vid').value, name: el.querySelector('.vname').value, centerId: cid, location: el.querySelector('.vloc').value };
+        else if (cid && (fieldOfC(cid) !== fid || (!el.querySelector('.vid').value && name.trim().toLowerCase() !== el.querySelector('.vname0').value.trim().toLowerCase()))) cid = '';   // another field or name: the field's own center of that name
+        return { id: el.querySelector('.vid').value, name: name, centerId: cid, fieldId: cid ? '' : fid, location: el.querySelector('.vloc').value };
       });
     };
-    var drawVs = function () { $('vList').innerHTML = st.venues.map(vRow).join('') || '<p class="sub" style="margin-top:6px">No venues yet.</p>'; };
+    var drawVs = function () { $('vList').innerHTML = st.venues.map(vRow).join('') || '<p class="sub" style="margin-top:6px">No centers yet.</p>'; };
     var qRow = function (q, i) {
       var many = QCH.indexOf(q.type) >= 0 && q.type !== 'yesno';
       return '<div class="card qrow" data-i="' + i + '" style="margin-top:10px;padding:12px"><div style="display:flex;gap:6px;align-items:center"><span class="qno">' + (i + 1) + '</span><input class="qlabel" placeholder="Question, e.g. Which workshop?" value="' + esc(q.label) + '">' +
@@ -710,11 +774,11 @@
     var leavesOf = function (id) { var k = kidsOf(id); return k.length ? [].concat.apply([], k.map(function (x) { return leavesOf(x.id); })) : [id]; };
     st.va = [].concat.apply([], st.va.map(function (a) { return vaAreas.some(function (x) { return x.id === a; }) ? leavesOf(a) : []; })).filter(function (x, i, l) { return l.indexOf(x) === i; });
     function vaHTML() {
-      if (!vaAreas.length) return '<p class="l" style="margin-top:18px">Venues</p><p class="sub">Set up regions, zones and fields (Centers › Structure) so they can add their own venues.</p>';
+      if (!vaAreas.length) return '<p class="l" style="margin-top:18px">Centers</p><p class="sub">Set up regions, zones and fields (Structure) so they can add their own centers.</p>';
       return vaInner();
     }
     function vaInner() {
-      return '<p class="l" style="margin-top:18px">Who takes part</p><p class="help" style="margin-top:0">Tick a region to take in all its zones and fields, then untick any field you leave out. They see this meeting and add their own venues, with two contact numbers and a team.' + (m && m.venues.length ? ' ' + m.venues.length + ' venue' + (m.venues.length === 1 ? '' : 's') + ' added so far (on the meeting page).' : '') + '</p>' +
+      return '<p class="l" style="margin-top:18px">Who takes part</p><p class="help" style="margin-top:0">Tick a region to take in all its zones and fields, then untick any field you leave out. They see this meeting and add their own centers, with two contact numbers and a team.' + (m && m.venues.length ? ' ' + m.venues.length + ' center' + (m.venues.length === 1 ? '' : 's') + ' added so far (on the meeting page).' : '') + '</p>' +
         findBox('#mVa', 'Find a region, zone or field', vaAreas.length, 9) + '<div class="chips va-chips" id="mVa">' + vaChips() + '</div>';
     }
     function vaChips() {
@@ -726,18 +790,20 @@
     var body = (pre ? '<div class="state ok" style="margin-top:12px">Filled in from ' + esc(pre.typeName) + (pre.copyName ? ' (usual setup: ' + esc(pre.copyName) + ')' : '') + '. Check the dates and save; anything can still be changed for this meeting.</div>' : '') +
       '<label class="l">Meeting type</label><div style="display:flex;gap:8px"><select id="mSeries">' + myTypes.filter(function (s) { return s.status !== 'off' || s.id === selS; }).map(function (s) { return '<option value="' + esc(s.id) + '"' + (selS === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select>' +
       (isNatEdit() ? '<button type="button" class="btn ghost" data-act="newSeries">' + I.plus + 'Type</button>' : '') + '</div>' +
+      '<label class="l">Who is it for?</label><div class="chips" id="mAud"></div><p class="help" style="margin-top:4px">Reports add up women\'s, men\'s and general meetings.</p>' +
       '<div style="display:flex;gap:10px"><div style="flex:1"><label class="l" for="mYear">Year</label><input id="mYear" inputmode="numeric" maxlength="4" value="' + esc(m ? m.year : pre && pre.year ? pre.year : String(new Date().getFullYear())) + '"></div>' +
       '</div><p class="sub" id="mNameLine" style="margin-top:8px">Name: <b id="mNameShow"></b> <button type="button" class="linkbtn" style="margin:0;padding:2px 4px" data-act="mNameEdit">Change</button></p>' +
       '<div id="mNameBox" class="hidden"><label class="l" for="mName">Name</label><input id="mName" value="' + esc(m ? m.name : '') + '"></div>' +
       '<div style="display:flex;gap:10px"><div style="flex:1"><label class="l" for="mStart">Starts</label><input id="mStart" type="date" value="' + esc(m ? m.startDate : pre ? pre.startDate : '') + '"></div>' +
       '<div style="flex:1"><label class="l" for="mEnd">Ends</label><input id="mEnd" type="date" value="' + esc(m ? m.endDate : pre ? pre.endDate : '') + '"></div></div>' +
-      '<div id="vBlock"><label class="l">Venues <span class="sub">(this meeting only)</span></label>' +
-      (allC.length ? '<div id="vList"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn soft" data-act="vAdd">' + I.plus + 'Venue</button>' +
-        (ms.length ? '<select id="vCopy" style="flex:1;min-width:150px"><option value="">Copy venues from…</option>' + ms.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.short) + '</option>'; }).join('') + '</select>' : '') + '</div>'
-        : '<p class="sub">Add centers first (Centers screen).</p>') + '</div>' +
+      '<div id="vBlock"><label class="l">Centers <span class="sub">(where it is held: one or more)</span></label>' +
+      (allF.length || allC.length ? '<div id="vList"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn soft" data-act="vAdd">' + I.plus + 'Center</button>' +
+        (ms.length ? '<select id="vCopy" style="flex:1;min-width:150px"><option value="">Copy centers from…</option>' + ms.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.short) + '</option>'; }).join('') + '</select>' : '') + '</div>' +
+        '<p class="help">Type a center the field had before and it is used again, with its history.</p>'
+        : '<p class="sub">Add your regions, zones and fields first (Structure screen).</p>') + '</div>' +
       (isNatEdit() ? '<div id="vaBlock">' + vaHTML() + '</div>' : '') +
       '<label class="check" style="margin-top:12px"><input type="checkbox" id="mDec"' + ((m && m.decisionsOn) || (!m && pre && pre.decisionsOn) ? ' checked' : '') + '><span>Record decisions at this meeting<small>Center Leaders and Assistants record them. Registrars never see them.</small></span></label>' +
-      (!m && S.boot.zoomReady !== undefined && isNatEdit() ? '<label class="check" style="margin-top:12px"><input type="checkbox" id="mZoom"' + (pre && pre.zoom ? ' checked' : '') + '><span>Create a Zoom meeting for this<small>One Zoom meeting; each venue gets its own join link. Field leaders fill in the email for their venues.</small></span></label>' +
+      (!m && S.boot.zoomReady !== undefined && isNatEdit() ? '<label class="check" style="margin-top:12px"><input type="checkbox" id="mZoom"' + (pre && pre.zoom ? ' checked' : '') + '><span>Create a Zoom meeting for this<small>One Zoom meeting; each center gets its own join link. Field leaders fill in the email for their centers.</small></span></label>' +
         '<div id="mZoomBox" class="' + (pre && pre.zoom ? '' : 'hidden') + '" style="padding:2px 0 0 30px">' + (S.boot.zoomReady ? zoomFields({ start: pre && pre.zoom && pre.startDate ? pre.startDate + 'T' + (pre.zoom.time || '09:00') : '', duration: pre && pre.zoom ? pre.zoom.duration : 180 }) : '<p class="state warn" style="margin-top:8px">Zoom is not connected yet. The Super Admin uses <b>LivingSeed → Set up Zoom</b> in the Sheet. You can also add Zoom later from the meeting page.</p>') + '</div>' : '') +
       (!m && (ms.length || (pre && pre.copyFromId)) ? '<label class="l" for="mCopy">Copy the form (details asked and extra questions) from</label><select id="mCopy"><option value="">— None —</option>' +
         (pre && pre.copyFromId && !ms.some(function (x) { return x.id === pre.copyFromId; }) ? '<option value="' + esc(pre.copyFromId) + '" selected>' + esc(pre.copyName || 'Usual setup') + '</option>' : '') +
@@ -765,6 +831,11 @@
       if ($('vaBlock')) $('vaBlock').classList.toggle('hidden', !byAreas && !(isNatEdit() && kindOf() !== 'outreach'));
     };
     showBlocks(); $('mSeries').addEventListener('change', showBlocks);
+    // 2.20: who the meeting is for — chosen here by whoever creates it; it starts from the meeting type
+    var typeAud = function () { var t = (M.series || []).filter(function (x) { return x.id === $('mSeries').value; })[0]; return (t && t.audience) || 'general'; };
+    st.aud = m ? m.audience : typeAud(); st.audTouched = !!(m && m.audienceOwn);
+    var drawAud = function () { $('mAud').innerHTML = [['women', 'Women only'], ['men', 'Men only'], ['general', 'Everyone (general)']].map(function (a) { return '<button type="button" class="ch' + (st.aud === a[0] ? ' on' : '') + '" data-act="mAud" data-v="' + a[0] + '">' + a[1] + '</button>'; }).join(''); };
+    drawAud(); $('mSeries').addEventListener('change', function () { if (!st.audTouched) { st.aud = typeAud(); drawAud(); } });
     $('mPrev').addEventListener('toggle', function () { if (this.open) drawPreview(); });
     // names used at earlier meetings, so the same place is spelled the same way
     var sugDl = document.getElementById('vSug') || document.createElement('datalist'); sugDl.id = 'vSug'; ($('vList') ? $('vList').parentElement : $('sheetBody')).appendChild(sugDl);
@@ -778,29 +849,27 @@
       var hit = M.vsug.filter(function (v) { return v.name.toLowerCase() === e.target.value.trim().toLowerCase(); })[0];
       if (!hit) return;
       e.target.value = hit.name;
-      var row = e.target.closest('.vrow'), sel = row.querySelector('.vcenter'), loc = row.querySelector('.vloc');
-      if (allC.some(function (c) { return c.id === hit.centerId; })) {
-        sel.value = hit.centerId;
-        if (row.querySelector('.vfield') && fieldOfC(hit.centerId)) row.querySelector('.vfield').value = fieldOfC(hit.centerId);
-        if (row.querySelector('.vpick')) row.querySelector('.vpick').value = hit.centerId;
-      }
+      var row = e.target.closest('.vrow'), loc = row.querySelector('.vloc'), hf = fieldOfC(hit.centerId);
+      if (row.querySelector('.vfield') && hf && allF.indexOf(hf) >= 0) row.querySelector('.vfield').value = hf;   // 2.20: the field it belongs to (the server uses that center again)
+      if (row.querySelector('.vpick') && allC.some(function (c) { return c.id === hit.centerId; })) row.querySelector('.vpick').value = hit.centerId;
       if (!loc.value && hit.location) loc.value = hit.location;
     });
     if ($('vCopy')) $('vCopy').onchange = function () {
       var sel = this; if (!sel.value) return;
       api('meetingGet', sel.value).then(function (x) {
-        st.venues = x.venues.map(function (v) { return { name: v.name, centerId: v.centerId, location: v.location }; }); drawVs(); sel.value = '';
-        toast(st.venues.length + ' venue' + (st.venues.length === 1 ? '' : 's') + ' copied from ' + x.short);
+        st.venues = x.venues.filter(function (v) { return isNatEdit() || allF.indexOf(v.fieldId || fieldOfC(v.centerId)) >= 0; }).map(function (v) { return { name: v.name, centerId: v.centerId, fieldId: v.fieldId || fieldOfC(v.centerId), location: v.location }; }); drawVs(); sel.value = '';
+        toast(st.venues.length + ' center' + (st.venues.length === 1 ? '' : 's') + ' copied from ' + x.short);
       }).catch(function (e) { toast(e.message, true); });
     };
     S.sheetHandler = function (act, el) {
+      if (act === 'mAud') { st.aud = el.dataset.v; st.audTouched = true; drawAud(); return true; }
       if (act === 'mNameEdit') { $('mNameBox').classList.remove('hidden'); $('mNameLine').classList.add('hidden'); if (!$('mName').value) $('mName').value = autoName(); $('mName').focus(); return true; }
       if (act === 'vaT') {
         var lv2 = leavesOf(el.dataset.id), all = lv2.every(function (x) { return st.va.indexOf(x) >= 0; });
         if (all) st.va = st.va.filter(function (x) { return lv2.indexOf(x) < 0; }); else lv2.forEach(function (x) { if (st.va.indexOf(x) < 0) st.va.push(x); });
         $('mVa').innerHTML = vaChips(); return true;
       }
-      if (act === 'vAdd') { st.venues = readVs(); st.venues.push({ name: '', centerId: (allC[0] || {}).id, location: '' }); drawVs(); var ins = $('vList').querySelectorAll('.vname'); ins[ins.length - 1].focus(); return true; }
+      if (act === 'vAdd') { st.venues = readVs(); var lastF = st.venues.length ? st.venues[st.venues.length - 1].fieldId : ''; st.venues.push({ name: '', centerId: noFields && allC.length ? allC[0].id : '', fieldId: lastF || allF[0] || '', location: '' }); drawVs(); var ins = $('vList').querySelectorAll('.vname'); ins[ins.length - 1].focus(); return true; }
       if (act === 'vDel') { st.venues = readVs(); st.venues.splice(Number(el.dataset.i), 1); drawVs(); return true; }
       if (act === 'qAdd') { st.questions = readQs(); st.questions.push({ label: '', type: 'text', options: '', required: false }); drawQs(); return true; }
       if (act === 'qDel') { st.questions = readQs(); st.questions.splice(Number(el.dataset.i), 1); drawQs(); return true; }
@@ -843,12 +912,12 @@
       var copy = $('mCopy') && $('mCopy').value;
       var p = { id: m ? m.id : '', seriesId: $('mSeries').value, year: $('mYear').value, name: !$('mNameBox').classList.contains('hidden') ? $('mName').value : m ? m.name : '', startDate: $('mStart').value, endDate: $('mEnd').value,
         venues: venues === null ? undefined : venues.map(function (v) {   // 2.17: contact numbers come with the usual venues
-          var pv = pre && pre.venues ? pre.venues.filter(function (x) { return x.centerId === v.centerId && String(x.name).toLowerCase() === String(v.name).trim().toLowerCase(); })[0] : null;
+          var pv = pre && pre.venues ? pre.venues.filter(function (x) { return (x.centerId === v.centerId || (x.fieldId && x.fieldId === v.fieldId)) && String(x.name).toLowerCase() === String(v.name).trim().toLowerCase(); })[0] : null;
           if (pv) { v.contact1 = pv.contact1; v.contact2 = pv.contact2; } return v;
-        }), decisionsOn: $('mDec').checked };
+        }), decisionsOn: $('mDec').checked, audience: st.aud };
       if (!m && pre && pre.teamFromId) p.teamFromId = pre.teamFromId;
       if (isNatEdit() && $('mVa') && !$('vaBlock').classList.contains('hidden')) p.venueAreas = st.va;
-      if (!vShown && !m && !st.va.length && !(venues && venues.length) && !confirm('No region, zone or field is ticked, so nobody can add venues yet. Save anyway?')) return;
+      if (!vShown && !m && !st.va.length && !(venues && venues.length) && !confirm('No region, zone or field is ticked, so nobody can add centers yet. Save anyway?')) return;
       if (copy) p.copyFromId = copy; else p.questions = readQs();
       if (!copy || st.fieldsTouched) p.fieldState = st.fields;
       if (contactWarn() && !confirm('No phone, email or PH Code is asked at this meeting, so the app cannot tell when someone has come before. Save anyway?')) return;
@@ -906,7 +975,7 @@
     view(pracBar(CI.mid) + (d.meeting.status !== 'open' ? '<div class="state bad">This meeting is ' + (d.meeting.status === 'closed' ? 'closed' : 'not open yet') + '. You can look, but not register.</div>' : '') +
       (d.myVenues.length > 1 ? '<p class="sub" style="margin-bottom:6px">I am working at</p><div class="chips" style="margin-bottom:10px">' + d.myVenues.map(function (v) { return '<button class="ch' + (v === CI.venue ? ' on' : '') + '" data-act="ciVenue" data-v="' + esc(v) + '">' + esc(venueName(v)) + '</button>'; }).join('') + '</div>'
         : '<p class="sub" style="margin-bottom:8px">Registering at <b>' + esc(venueName(CI.venue)) + '</b></p>') +
-      '<div class="ci-stats"><div><b id="ciCount">' + mine + '</b><span>Registered here</span></div><div><b id="ciAll">' + Object.keys(CI.regs).length + '</b><span>All venues</span></div>' +
+      '<div class="ci-stats"><div><b id="ciCount">' + mine + '</b><span>Registered here</span></div><div><b id="ciAll">' + Object.keys(CI.regs).length + '</b><span>All centers</span></div>' +
       '<div><b>' + M.idx.people.length + '</b><span>On the list</span></div></div>' +
       '<div id="ciSync" class="state warn hidden" style="margin-top:10px"></div>' +
       '<div class="searchbox"><span class="sic">' + I.search + '</span><input id="ciQ" type="search" placeholder="Search name or phone…" autocomplete="off" enterkeyhint="search"></div>' +
@@ -954,7 +1023,7 @@
     var detailsOpen = !p || (!editing && fields.some(function (f) { return f.req && !vals[f.k]; }));
     var body = state + (p ? '<div style="margin:12px 0 4px">' + chips(p.meetingIds) + '</div>' + (contactLinks(p) ? '<div style="margin-top:6px">' + contactLinks(p) + '</div>' : '') : '<p class="help" style="margin-top:12px">Fill in the details. The app warns you if this person may already be on the list.</p>') +
       (otherCenter ? '' :
-        (d.venues.length > 1 ? '<div class="fld" id="ciVenueF"><label class="l">Venue <span class="sub">(where they attend)</span></label><div class="chips" data-one="1" id="ciVenues">' + d.venues.map(function (v) {
+        (d.venues.length > 1 ? '<div class="fld" id="ciVenueF"><label class="l">Center <span class="sub">(where they attend)</span></label><div class="chips" data-one="1" id="ciVenues">' + d.venues.map(function (v) {
           var on = v.id === (r ? r.venueId : CI.venue);
           return '<button type="button" class="ch' + (on ? ' on' : '') + '" data-act="chip" data-v="' + esc(v.id) + '">' + esc(v.name) + '</button>'; }).join('') + '</div></div>' : '') +
         (titleAsked(d.meeting) ? '<div class="fld" data-k="title"><label class="l">Title' + (d.meeting.fieldState && d.meeting.fieldState.title === 'req' ? ' <span style="color:var(--red)">*</span>' : '') + '</label><div class="chips" data-one="1">' + M.idx.titles.map(function (t) { return '<button type="button" class="ch' + (t === title ? ' on' : '') + '" data-act="chip" data-v="' + esc(t) + '">' + esc(t) + '</button>'; }).join('') + '</div></div>' : '') +
@@ -1009,8 +1078,11 @@
         if (lm.strong.length && !S.confirmNew) { showMatches(f, true); return toast('This may already be someone on the list. Choose below.', true); }
       }
       S.confirmNew = false;
+      var aud = d.meeting.audience;   // 2.20: a man at a women only meeting (or a woman at a men only one) is asked about, never blocked
+      if (!editing && ((aud === 'women' && f.gender === 'Male') || (aud === 'men' && f.gender === 'Female')) &&
+        !confirm(aud === 'women' ? 'This is a women\'s meeting. Register him anyway?' : 'This is a men\'s meeting. Register her anyway?')) return;
       var vOn = $('ciVenues') ? $('ciVenues').querySelector('.ch.on') : null;
-      if ($('ciVenues') && !vOn) return toast('Choose the venue.', true);
+      if ($('ciVenues') && !vOn) return toast('Choose the center.', true);
       var venueId = vOn ? vOn.dataset.v : (r ? r.venueId : CI.venue) || (d.venues[0] || {}).id;
       var payload = { clientId: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), meetingId: CI.mid, venueId: venueId,
         personId: p ? p.id : '', person: person, title: f.title || '', answers: readAnswers(box), confirmedNew: true };
@@ -1127,7 +1199,7 @@
     var cnt = {}; Object.keys(CI.regs).forEach(function (k) { var r = CI.regs[k]; if (r.venueId) cnt[r.venueId] = (cnt[r.venueId] || 0) + 1; });
     var rows = vt.map(function (id) { return { name: venueName(id), n: cnt[id] || 0 }; }).sort(function (a, b) { return b.n - a.n || a.name.localeCompare(b.name); });
     var max = Math.max.apply(null, rows.map(function (x) { return x.n; }).concat([1])), tot = rows.reduce(function (a, x) { return a + x.n; }, 0);
-    venEl.innerHTML = '<div class="card desk-card"><div class="rhead"><b>By venue</b><span class="sub">All <b>' + tot + '</b></span></div><div class="bars">' + rows.map(function (x) {
+    venEl.innerHTML = '<div class="card desk-card"><div class="rhead"><b>By center</b><span class="sub">All <b>' + tot + '</b></span></div><div class="bars">' + rows.map(function (x) {
       return '<div class="brow"><div class="bl"><div class="bn">' + esc(x.name) + '</div><div class="bv"><b>' + x.n + '</b></div></div><div class="bt"><div class="bf grad" style="width:' + Math.round(x.n / max * 100) + '%"></div></div></div>';
     }).join('') + '</div></div>';
   }
@@ -1380,7 +1452,7 @@
       var sel = '<select class="plSel" data-k="' + esc(x.key) + '">' +
         (x.auto === 'venue' || x.auto === 'center' ? '<option value=""' + (!cur ? ' selected' : '') + '>✓ ' + esc(x.linked) + ' (found)</option>' : '<option value=""' + (!cur ? ' selected' : '') + '>— Choose —</option>') +
         (x.options.length ? '<optgroup label="It could be">' + x.options.map(function (o) { return '<option value="C:' + esc(o.id) + '"' + (cur === 'C:' + o.id ? ' selected' : '') + '>' + esc(o.name) + '</option>'; }).join('') + '</optgroup>' : '') +
-        '<optgroup label="Other choices"><option value="NEW"' + (cur === 'NEW' ? ' selected' : '') + '>New center…</option><option value="NAT"' + (cur === 'NAT' ? ' selected' : '') + '>National venue (no center runs it)</option><option value="SKIP"' + (cur === 'SKIP' ? ' selected' : '') + '>Skip these rows</option></optgroup>' +
+        '<optgroup label="Other choices"><option value="NEW"' + (cur === 'NEW' ? ' selected' : '') + '>New center…</option><option value="NAT"' + (cur === 'NAT' ? ' selected' : '') + '>National (no center)</option><option value="SKIP"' + (cur === 'SKIP' ? ' selected' : '') + '>Skip these rows</option></optgroup>' +
         '<optgroup label="Run by a center">' + cs.map(function (c) { return '<option value="C:' + esc(c.id) + '"' + (cur === 'C:' + c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</optgroup></select>';
       var nw = cur === 'NEW' ? '<div class="plNew" style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap"><input class="plName" data-k="' + esc(x.key) + '" placeholder="New center name, e.g. Kakata" value="' + esc(x.newName || '') + '" style="flex:2;min-width:150px">' +
         (fields.length ? '<select class="plField" data-k="' + esc(x.key) + '" style="flex:1;min-width:120px"><option value="">Field (optional)</option>' + fields.map(function (f) { return '<option value="' + esc(f.id) + '"' + (x.newField === f.id ? ' selected' : '') + '>' + esc(f.name) + '</option>'; }).join('') + '</select>' : '') +
@@ -1486,7 +1558,7 @@
     return '<div style="display:flex;gap:10px;flex-wrap:wrap"><div style="flex:2;min-width:180px"><label class="l" for="zStart">Starts (Monrovia time)</label><input id="zStart" type="datetime-local" value="' + esc(String(z.start || '').slice(0, 16)) + '"></div>' +
       '<div style="flex:1;min-width:110px"><label class="l" for="zDur">Length</label><select id="zDur">' + [60, 90, 120, 180, 240, 300, 360, 480, 600].map(function (n) { return '<option value="' + n + '"' + (Number(z.duration || 180) === n ? ' selected' : '') + '>' + (n < 120 ? n + ' min' : n / 60 + ' hours') + '</option>'; }).join('') + '</select></div></div>' +
       '<label class="l" for="zTopic">Title in Zoom <span class="sub">(optional)</span></label><input id="zTopic" value="' + esc(z.topic || '') + '" placeholder="The meeting name">' +
-      (z.id ? '' : '<details class="more"><summary>I already have the Zoom meeting</summary><label class="l" for="zId">Zoom meeting ID</label><input id="zId" inputmode="numeric" placeholder="e.g. 812 3456 7890"><p class="help">Registration is switched on for it, so each venue can get its own link.</p></details>');
+      (z.id ? '' : '<details class="more"><summary>I already have the Zoom meeting</summary><label class="l" for="zId">Zoom meeting ID</label><input id="zId" inputmode="numeric" placeholder="e.g. 812 3456 7890"><p class="help">Registration is switched on for it, so each center can get its own link.</p></details>');
   }
   /** Warns when another Zoom meeting is within an hour before or after (one Zoom host runs one meeting at a time). */
   function zoomOverlapOk(p, meetingId) {
@@ -1568,12 +1640,12 @@
     if (b.zoomRec) setTimeout(recHome, 0);
     var vt = (b.venueTodo || []).filter(function (t) { return t.need.length; });
     return (b.zoomRec ? '<div id="hRec"></div>' : '') + vt.map(function (t) {   // 2.17: new meeting at my center: fill in the venue, confirm the team
-      var what = t.need.indexOf('venues') >= 0 ? 'Add your venues for this meeting, with two contact numbers each, then choose their teams.'
-        : t.need.indexOf('details') >= 0 && t.need.indexOf('team') >= 0 ? 'Fill in your venue details and two contact numbers, then confirm your team.'
-        : t.need.indexOf('details') >= 0 ? 'Fill in your venue details and two contact numbers.' : 'Confirm your team for this meeting.';
+      var what = t.need.indexOf('venues') >= 0 ? 'Add your centers for this meeting, with two contact numbers each, then choose their teams.'
+        : t.need.indexOf('details') >= 0 && t.need.indexOf('team') >= 0 ? 'Fill in your center details and two contact numbers, then confirm your team.'
+        : t.need.indexOf('details') >= 0 ? 'Fill in your center details and two contact numbers.' : 'Confirm your team for this meeting.';
       return '<a class="card vtodo" href="#/meeting/' + esc(t.meetingId) + '"><span class="ic">' + I.meetings + '</span><div style="flex:1;min-width:0"><b>' + esc(t.meeting) + ' · ' + esc(t.venue) + '</b><p class="sub">' + esc((t.draft ? 'New meeting. ' : '') + what) + '</p></div></a>';
     }).join('') + (b.zoomTodo || []).filter(function (t) { return t.done < t.venues; }).map(function (t) {
-      return '<a class="card ztodo" href="#/zoom/' + esc(t.meetingId) + '"><span class="ic">' + I.video + '</span><div style="flex:1;min-width:0"><b>Zoom links for ' + esc(t.name) + '</b><p class="sub">' + t.done + ' of ' + t.venues + ' venue' + (t.venues === 1 ? '' : 's') + ' done. Fill in the email for each venue.</p></div><span class="pill a">' + (t.venues - t.done) + ' to do</span></a>';
+      return '<a class="card ztodo" href="#/zoom/' + esc(t.meetingId) + '"><span class="ic">' + I.video + '</span><div style="flex:1;min-width:0"><b>Zoom links for ' + esc(t.name) + '</b><p class="sub">' + t.done + ' of ' + t.venues + ' center' + (t.venues === 1 ? '' : 's') + ' done. Fill in the email for each center.</p></div><span class="pill a">' + (t.venues - t.done) + ' to do</span></a>';
     }).join('');
   };
   L.views.zoom = function (mid) {
@@ -1590,7 +1662,7 @@
     var head;
     if (!d.zoom) {
       head = '<div class="card"><h2>' + esc(m.name) + '</h2>' + (d.canSetUp
-        ? (d.ready ? '<p class="sub" style="margin-top:4px">No Zoom meeting yet. Create one: each venue then gets its own join link.</p>' + zoomFields({ start: m.startDate ? m.startDate + 'T09:00' : '', duration: 180 }) +
+        ? (d.ready ? '<p class="sub" style="margin-top:4px">No Zoom meeting yet. Create one: each center then gets its own join link.</p>' + zoomFields({ start: m.startDate ? m.startDate + 'T09:00' : '', duration: 180 }) +
           '<button class="btn wide" style="margin-top:14px" data-act="zoomCreate" data-id="' + esc(mid) + '">' + I.video + 'Create the Zoom meeting</button>'
           : '<p class="state warn" style="margin-top:8px">Zoom is not connected yet. The Super Admin opens the LivingSeed Meetings Sheet and chooses <b>LivingSeed → Set up Zoom</b> (see the guide).</p>')
         : '<p class="sub" style="margin-top:4px">National has not set up Zoom for this meeting yet.</p>') + '</div>';
@@ -1598,14 +1670,14 @@
       var z = d.zoom;
       head = '<div class="card"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><h2>' + esc(z.topic) + '</h2><p class="sub">' + esc(zoomWhen(z)) + '</p>' +
         '<p class="sub">Zoom meeting ID ' + esc(String(z.id).replace(/(\d{3})(\d{4})(\d+)/, '$1 $2 $3')) + (z.passcode ? ' · passcode ' + esc(z.passcode) : '') + '</p></div>' +
-        '<span class="pill ' + (d.done === d.venues.length && d.venues.length ? 'g' : 'a') + '">' + d.done + ' of ' + d.venues.length + ' venues</span></div>' +
+        '<span class="pill ' + (d.done === d.venues.length && d.venues.length ? 'g' : 'a') + '">' + d.done + ' of ' + d.venues.length + ' centers</span></div>' +
         (d.canSetUp ? (z.branded
-          ? '<div class="state ok" style="margin-top:10px">✓ Logo and banner added in Zoom. Field leaders can send the venue links. <button class="linkbtn" data-act="zoomBrand" data-id="' + esc(mid) + '" data-v="0">Undo</button></div>'
-          : '<div class="state warn" style="margin-top:10px"><b>First: add the logo and banner in Zoom</b><p style="margin:4px 0 8px;font-size:13px">Zoom does not let apps do this, so it is done once by hand: open the meeting in Zoom, tab <b>Branding</b>, upload the <b>Banner</b> and the <b>Logo</b>, save. The logo then also shows in the emails that carry the venue links. Field leaders see their task on Home after you tick Done.</p>' +
+          ? '<div class="state ok" style="margin-top:10px">✓ Logo and banner added in Zoom. Field leaders can send the center links. <button class="linkbtn" data-act="zoomBrand" data-id="' + esc(mid) + '" data-v="0">Undo</button></div>'
+          : '<div class="state warn" style="margin-top:10px"><b>First: add the logo and banner in Zoom</b><p style="margin:4px 0 8px;font-size:13px">Zoom does not let apps do this, so it is done once by hand: open the meeting in Zoom, tab <b>Branding</b>, upload the <b>Banner</b> and the <b>Logo</b>, save. The logo then also shows in the emails that carry the center links. Field leaders see their task on Home after you tick Done.</p>' +
             '<div class="acts" style="margin:0"><a class="btn soft mini" target="_blank" rel="noopener" href="' + esc(z.editUrl) + '">Open in Zoom</a><button class="btn mini" data-act="zoomBrand" data-id="' + esc(mid) + '" data-v="1">' + I.check + 'Branding done</button></div></div>') : '') +
         (d.canSetUp ? '<details class="more"><summary>Change time or title</summary>' + zoomFields(z) + '<div class="acts"><button class="btn soft" data-act="zoomCreate" data-id="' + esc(mid) + '">Save in Zoom</button><button class="btn ghost" data-act="zoomUnlink" data-id="' + esc(mid) + '">Stop using this Zoom meeting</button></div></details>' : '') +
-        '<p class="help" style="margin-top:8px">Each venue gets its own link, which Zoom emails to the address given. A link works on one device at a time, so use it on the venue\'s screen. In Zoom the venue shows as “center + venue”.</p>' +
-        (d.canSetUp ? '<p class="help">Only venue links get in: anyone who registers on Zoom\'s own page waits for your approval, and the waiting room is on.</p>' +
+        '<p class="help" style="margin-top:8px">Each center gets its own link, which Zoom emails to the address given. A link works on one device at a time, so use it on the center\'s screen. In Zoom the center shows as “center + center”.</p>' +
+        (d.canSetUp ? '<p class="help">Only center links get in: anyone who registers on Zoom\'s own page waits for your approval, and the waiting room is on.</p>' +
           '<div class="acts"><a class="btn mini" href="#/zoomall/' + esc(mid) + '">All links</a><button class="btn soft mini" data-act="zoomWaiting" data-id="' + esc(mid) + '">Waiting for approval</button><button class="btn soft mini" data-act="zoomJoined" data-id="' + esc(mid) + '">Who joined</button></div><div id="zExtra"></div>'
           : '<div class="acts"><a class="btn soft mini" href="#/zoomall/' + esc(mid) + '">All links</a></div>') + '</div>';
       if (d.canSendAll) {
@@ -1622,7 +1694,7 @@
       var st = l ? '<span class="pill g">✓ Link sent</span>' : sv ? '<span class="pill b">Not sent yet</span>' : d.zoom ? '<span class="pill a">To do</span>' : '';
       var body = '';
       if (l) {
-        var msg = '*LivingSeed · ' + m.name + '*\nZoom link for ' + v.venue + (v.center && v.center !== v.venue ? ' (' + v.center + ')' : '') + ':\n' + l.joinUrl + (d.zoom ? '\n' + zoomWhen(d.zoom) : '') + '\nThis link is for this venue only and works on one device at a time.' + (v.contacts && v.contacts.length ? '\nVenue contacts: ' + v.contacts.join(', ') : '');
+        var msg = '*LivingSeed · ' + m.name + '*\nZoom link for ' + v.venue + (v.center && v.center !== v.venue ? ' (' + v.center + ')' : '') + ':\n' + l.joinUrl + (d.zoom ? '\n' + zoomWhen(d.zoom) : '') + '\nThis link is for this center only and works on one device at a time.' + (v.contacts && v.contacts.length ? '\nVenue contacts: ' + v.contacts.join(', ') : '');
         body += '<p class="sub" style="margin-top:6px">Sent to <b>' + esc(l.email) + '</b>' + (l.by ? ' by ' + esc(l.by) : '') + '</p>' +
           '<div class="zlink"><input readonly value="' + esc(l.joinUrl) + '"><button class="btn soft mini" data-act="zoomCopy" data-v="' + esc(l.joinUrl) + '">Copy</button>' +
           '<a class="btn soft mini" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(msg) + '">WhatsApp</a></div>';
@@ -1631,7 +1703,7 @@
       if (v.canFill || v.canSave) {
         body += '<div class="zform" data-v="' + esc(v.venueId) + '"' + (l || sv ? ' hidden' : '') + '>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap"><div style="flex:1;min-width:130px"><label class="l">First name <span class="sub">(center)</span></label><input class="zFirst" value="' + esc(v.first) + '" maxlength="64"></div>' +
-          '<div style="flex:1;min-width:130px"><label class="l">Last name <span class="sub">(venue)</span></label><input class="zLast" value="' + esc(v.last) + '" maxlength="64"></div></div>' +
+          '<div style="flex:1;min-width:130px"><label class="l">Last name <span class="sub">(center)</span></label><input class="zLast" value="' + esc(v.last) + '" maxlength="64"></div></div>' +
           '<label class="l">Email that receives the link</label><input class="zEmail" type="email" inputmode="email" value="' + esc(l ? l.email : sv ? sv.email : '') + '" placeholder="name@gmail.com">' +
           '<div class="acts" style="margin-top:10px">' + (l ? '' : '<button class="btn soft" data-act="zoomLater" data-v="' + esc(v.venueId) + '">Save for later</button>') +
           (v.canFill ? '<button class="btn" data-act="zoomLink" data-v="' + esc(v.venueId) + '">' + (l ? 'Save and send' : 'Save and send') + '</button>' : '') + '</div>' +
@@ -1643,7 +1715,7 @@
       return '<div class="card zven"><div class="pltop"><div style="min-width:0"><b>' + esc(v.venue) + '</b><div class="sub" style="font-size:12.5px">' + esc([v.center, v.field].filter(Boolean).join(' · ')) + '</div></div>' + st + '</div>' + body + '</div>';
     }).join('');
     if (d.zoom && S.boot.zoomRec) head += '<div id="zRec"></div>';
-    view(head + (d.people ? zoomPeopleHTML(mid, d, m) : '') + (d.venues.length ? '<div class="group-h">Venues</div>' + list : (d.zoom ? '<div class="hint">No venues for you here.</div>' : '')));
+    view(head + (d.people ? zoomPeopleHTML(mid, d, m) : '') + (d.venues.length ? '<div class="group-h">Centers</div>' + list : (d.zoom ? '<div class="hint">No centers for you here.</div>' : '')));
     if (d.zoom && S.boot.zoomRec) recLoad(mid, 'zRec', false);
   }
   /* ---- 2.11: All links: one list of every link of a meeting, by permission ---- */
@@ -1672,7 +1744,7 @@
       (notes.length ? '<div class="state warn" style="margin-top:8px">' + esc(notes[0].place) + '</div>' : '') +
       '<div class="chips" style="margin-top:10px">' + [['all', 'All', d.rows.length - notes.length]].concat(['sent', 'zoom', 'saved', 'waiting'].filter(function (k) { return cnt[k]; }).map(function (k) { return [k, ZA_ST[k][0], cnt[k]]; }))
         .map(function (x) { return '<button class="ch' + (A.f === x[0] ? ' on' : '') + '" data-act="zaFilter" data-v="' + x[0] + '">' + esc(x[1]) + ' ' + x[2] + '</button>'; }).join('') + '</div>' +
-      '<div class="searchbox"><span class="sic">' + I.search + '</span><input id="zaQ" type="search" placeholder="Search name, email, venue…" value="' + esc(A.q) + '" autocomplete="off"></div>' +
+      '<div class="searchbox"><span class="sic">' + I.search + '</span><input id="zaQ" type="search" placeholder="Search name, email, center…" value="' + esc(A.q) + '" autocomplete="off"></div>' +
       '<p class="help">' + esc(ZA_NOTE) + '</p><div id="zaList" class="list"></div>');
     drawZaList();
     var t; $('zaQ').addEventListener('input', function () { clearTimeout(t); var v = this.value; t = setTimeout(function () { A.q = v; drawZaList(); }, 120); });
@@ -1693,7 +1765,7 @@
       x += '<div class="zlink"><input readonly value="' + esc(r.joinUrl) + '"><button class="btn soft mini" data-act="zoomCopy" data-v="' + esc(r.joinUrl) + '">Copy</button><a class="btn soft mini" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(msg) + '">WhatsApp</a></div>';
     }
     if (r.status === 'waiting') return x + '<p class="sub">Registered on Zoom\'s own page. Approve only people you know.</p><div class="acts"><button class="btn soft mini" data-act="zaDecide" data-id="' + esc(r.id) + '" data-v="1">Approve</button><button class="btn ghost mini danger-t" data-act="zaDecide" data-id="' + esc(r.id) + '" data-v="0">Reject</button></div></div>';
-    if (!r.canEdit) return x + '<p class="sub">You can see this link. ' + (r.kind === 'venue' ? 'The field leader of this venue or national changes it.' : 'National changes it.') + '</p></div>';
+    if (!r.canEdit) return x + '<p class="sub">You can see this link. ' + (r.kind === 'venue' ? 'The field leader of this center or national changes it.' : 'National changes it.') + '</p></div>';
     var acts = [];
     if (r.status === 'sent' || r.status === 'zoom') { if (r.kind !== 'zoom') acts.push('<button class="btn ghost mini" data-act="zaAgain" data-id="' + esc(r.id) + '">Send again</button>'); }
     if (r.status === 'saved' && r.canSend) acts.push('<button class="btn soft mini" data-act="zaSendNow" data-id="' + esc(r.id) + '">Send now</button>');
@@ -1701,7 +1773,7 @@
     acts.push('<button class="btn ghost mini danger-t" data-act="zaCancel" data-id="' + esc(r.id) + '">' + (r.status === 'saved' ? 'Remove' : 'Cancel link') + '</button>');
     x += '<div class="acts">' + acts.join('') + '</div>';
     x += '<div class="zaform" data-id="' + esc(r.id) + '" hidden><div style="display:flex;gap:8px;flex-wrap:wrap"><div style="flex:1;min-width:120px"><label class="l">First name' + (r.kind === 'venue' ? ' <span class="sub">(center)</span>' : '') + '</label><input class="zaFirst" value="' + esc(r.first) + '" maxlength="64"></div>' +
-      '<div style="flex:1;min-width:120px"><label class="l">Last name' + (r.kind === 'venue' ? ' <span class="sub">(venue)</span>' : '') + '</label><input class="zaLast" value="' + esc(r.last) + '" maxlength="64"></div></div>' +
+      '<div style="flex:1;min-width:120px"><label class="l">Last name' + (r.kind === 'venue' ? ' <span class="sub">(center)</span>' : '') + '</label><input class="zaLast" value="' + esc(r.last) + '" maxlength="64"></div></div>' +
       (r.kind === 'person' ? '<label class="l">What they are <span class="sub">(optional)</span></label><input class="zaLabel" value="' + esc(r.place === 'Person' ? '' : r.place) + '" maxlength="40">' : '') +
       '<label class="l">Email that receives the link</label><input class="zaEmail" type="email" inputmode="email" value="' + esc(r.email) + '">' +
       '<div class="state warn" style="margin-top:8px;font-size:13px">' + (r.status === 'saved' ? 'Not sent yet, so you can change this freely. When it is sent, Zoom allows only a few links or re-sends to one email in a day.' : esc(ZA_NOTE)) + '</div>' +
@@ -1718,7 +1790,7 @@
     if (act === 'zaOpen') { A.open = A.open === el.dataset.id ? '' : el.dataset.id; return drawZaList(); }
     if (act === 'zaExcel') {
       var rows = zaShown();
-      return downloadXlsx('Zoom links ' + A.d.meeting, ['Name', 'Venue or what', 'Center', 'Email', 'Status', 'Link', 'Added by', 'When'],
+      return downloadXlsx('Zoom links ' + A.d.meeting, ['Name', 'Center or what', 'Center', 'Email', 'Status', 'Link', 'Added by', 'When'],
         rows.map(function (x) { return [zaName(x), x.place, x.center || '', x.email, (ZA_ST[x.status] || [''])[0], x.joinUrl || '', x.by || '', String(x.at || '').slice(0, 16)]; })).catch(function (e) { toast(e.message, true); });
     }
     if (!r) return;
@@ -1784,7 +1856,7 @@
       return '<div class="card zven"><div class="pltop"><div style="min-width:0"><b>' + esc(nm) + '</b>' + (p.label ? '<div class="sub" style="font-size:12.5px">' + esc(p.label) + '</div>' : '') + '</div>' +
         (p.sent ? '<span class="pill g">✓ Link sent</span>' : '<span class="pill b">Not sent yet</span>') + '</div>' + body + zoomPersonForm(p) + '</div>';
     }).join('');
-    return '<div class="group-h">People (not a venue)</div>' +
+    return '<div class="group-h">People (not a center)</div>' +
       '<p class="help" style="margin:0 2px 8px">A speaker, the national team or a guest: each gets their own link. Field leaders do not see this list.</p>' +
       rows + '<div class="card zven"><b>Add a person</b>' + zoomPersonForm(null) + '</div>' +
       '<div class="acts"><button class="btn ghost mini" data-act="zoomCopyPeople" data-id="' + esc(mid) + '">Copy people from the last meeting</button></div>';
@@ -1825,13 +1897,13 @@
       }).catch(function (e) { busy(el, false); toast(e.message, true); });
     }
     if (act === 'zoomUnlink') {
-      if (!confirm('Stop using this Zoom meeting here? It stays in your Zoom account; the venue links are no longer shown.')) return;
+      if (!confirm('Stop using this Zoom meeting here? It stays in your Zoom account; the center links are no longer shown.')) return;
       return api('zoomUnlink', el.dataset.id).then(function () { toast('Done'); L.route(); }).catch(function (e) { toast(e.message, true); });
     }
     if (act === 'zoomEdit') { var f = document.querySelector('.zform[data-v="' + el.dataset.v + '"]'); f.hidden = !f.hidden; if (!f.hidden) f.querySelector('.zEmail').focus(); return; }
     if (act === 'zoomBrand') {
       busy(el, true, '…');
-      return api('zoomBrand', el.dataset.id, el.dataset.v === '1').then(function () { toast(el.dataset.v === '1' ? 'Done: field leaders can now send the venue links' : 'Branding marked not done'); L.route(); }).catch(function (e) { busy(el, false); toast(e.message, true); });
+      return api('zoomBrand', el.dataset.id, el.dataset.v === '1').then(function () { toast(el.dataset.v === '1' ? 'Done: field leaders can now send the center links' : 'Branding marked not done'); L.route(); }).catch(function (e) { busy(el, false); toast(e.message, true); });
     }
     if (act === 'zoomWaiting') return zoomWaitingView(el.dataset.id, el);
     if (act === 'zoomJoined') return zoomJoinedView(el.dataset.id, el);
@@ -1895,7 +1967,7 @@
         .catch(function (e) { busy(el, false); toast(e.message, true); });
     }
     if (act === 'zoomCancelLink') {
-      if (!confirm('Remove this venue\'s Zoom link or saved email? A sent link stops working.')) return;
+      if (!confirm('Remove this center\'s Zoom link or saved email? A sent link stops working.')) return;
       busy(el, true, 'Cancelling…');
       return api('zoomCancel', mid, el.dataset.v).then(function () { toast('Link cancelled'); L.route(); refreshTodo(); }).catch(function (e) { busy(el, false); toast(e.message, true); });
     }
@@ -1905,7 +1977,7 @@
     api('zoomWaiting', mid).then(function (list) {
       busy(el, false);
       $('zExtra').innerHTML = '<div class="state ' + (list.length ? 'warn' : 'ok') + '" style="margin-top:10px"><b>' + (list.length ? list.length + ' waiting for approval' : 'Nobody is waiting') + '</b>' +
-        '<p style="margin:4px 0 0;font-size:13px">' + (list.length ? 'They registered on Zoom\'s own page, not through a venue link. Approve only people you know.' : 'Everyone in Zoom came through a venue link.') + '</p>' +
+        '<p style="margin:4px 0 0;font-size:13px">' + (list.length ? 'They registered on Zoom\'s own page, not through a center link. Approve only people you know.' : 'Everyone in Zoom came through a center link.') + '</p>' +
         list.map(function (x) {
           return '<div class="feed"><div style="min-width:0"><b>' + esc(x.name) + '</b><div class="sub">' + esc(x.email) + '</div></div><div class="acts" style="margin:0;flex:none">' +
             '<button class="btn soft mini" data-act="zoomDecide" data-id="' + esc(mid) + '" data-r="' + esc(x.id) + '" data-e="' + esc(x.email) + '" data-v="1">Approve</button>' +
@@ -1920,9 +1992,9 @@
       if (!r.ended) { $('zExtra').innerHTML = '<div class="state" style="margin-top:10px">Zoom gives the list of who joined after the meeting has ended (usually a few minutes later).</div>'; return; }
       var t = function (iso) { var d = new Date(iso); return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-GB', { timeZone: 'Africa/Monrovia', hour: '2-digit', minute: '2-digit' }); };
       var joined = r.venues.filter(function (v) { return v.joined; }).length;
-      $('zExtra').innerHTML = '<div class="card" style="margin-top:10px;padding:12px"><b>Who joined</b><p class="sub">' + joined + ' of ' + r.venues.length + ' links joined' + (r.others.length ? ' · ' + r.others.length + ' without a venue link' : '') + '</p>' +
+      $('zExtra').innerHTML = '<div class="card" style="margin-top:10px;padding:12px"><b>Who joined</b><p class="sub">' + joined + ' of ' + r.venues.length + ' links joined' + (r.others.length ? ' · ' + r.others.length + ' without a center link' : '') + '</p>' +
         r.venues.map(function (v) { return '<div class="feed"><div style="min-width:0">' + (v.joined ? '✅ ' : '❌ ') + '<b>' + esc(v.venue) + '</b><div class="sub">' + esc(v.email) + '</div></div><div class="sub" style="text-align:right">' + (v.joined ? 'from ' + t(v.first) + '<br>' + v.minutes + ' min' + (v.times > 1 ? ' · rejoined ' + (v.times - 1) + '×' : '') : 'did not join') + '</div></div>'; }).join('') +
-        (r.others.length ? '<div class="group-h">⚠️ Joined without a venue link</div>' + r.others.map(function (o) { return '<div class="feed"><div style="min-width:0"><b>' + esc(o.name) + '</b><div class="sub">' + esc(o.email || 'no email') + '</div></div><div class="sub" style="text-align:right">from ' + t(o.first) + '<br>' + o.minutes + ' min</div></div>'; }).join('') : '') + '</div>';
+        (r.others.length ? '<div class="group-h">⚠️ Joined without a center link</div>' + r.others.map(function (o) { return '<div class="feed"><div style="min-width:0"><b>' + esc(o.name) + '</b><div class="sub">' + esc(o.email || 'no email') + '</div></div><div class="sub" style="text-align:right">from ' + t(o.first) + '<br>' + o.minutes + ' min</div></div>'; }).join('') : '') + '</div>';
     }).catch(function (e) { busy(el, false); toast(e.message, true); });
   }
   function refreshTodo() { S.quietCall = true; api('bootstrap').then(function (b) { S.boot.zoomTodo = b.zoomTodo; }).catch(function () {}); }
@@ -1970,14 +2042,14 @@
   }
   function repTabs(on, mid, cid) {
     var t = function (k, label) { return '<button type="button" class="ch' + (on === k ? ' on' : '') + '" data-act="repTab" data-v="' + k + '" data-m="' + esc(mid || '') + '" data-c="' + esc(cid || '') + '">' + label + '</button>'; };
-    return '<div class="chips rtabs">' + t('meeting', 'This meeting') + t('questions', 'Questions') + t('years', 'Over time') + '<a class="ch" href="#/outreachrep">Outreaches</a></div>';
+    return '<div class="chips rtabs">' + t('meeting', 'This meeting') + t('questions', 'Questions') + t('years', 'Over time') + '<a class="ch" href="#/outreachrep">By area</a></div>';
   }
   function demoCard(ms) {
     if (!has('system.settings')) return '';
     var on = ms.some(function (m) { return m.demo; });
     return '<div class="card" style="margin-top:12px"><b>Demo data</b><p class="sub">' + (on
       ? 'Three made-up MLRs (2023 to 2025) with about 1,400 made-up people are in. They are marked "demo", are never found at the registration desk, and your real meetings and people are not touched. Remove them when you are done looking.'
-      : 'See how these reports look with made-up data: three MLRs (2023 to 2025), regions, zones, fields, venues, decisions and answers. Your real meetings and people are not touched, and you can remove it all with one tap.') +
+      : 'See how these reports look with made-up data: three MLRs (2023 to 2025), regions, zones, fields, centers, decisions and answers. Your real meetings and people are not touched, and you can remove it all with one tap.') +
       '</p><div class="acts">' + (on ? '<button class="btn danger" data-act="demoRemove">Remove demo data</button>' : '<button class="btn soft" data-act="demoAdd">Add demo data</button>') + '</div></div>';
   }
   function upDown(now, before) { if (before === undefined || before === null) return null; var d = now - before; return { note: (d >= 0 ? '▲ ' : '▼ ') + Math.abs(d), noteUp: d >= 0 }; }
@@ -2040,7 +2112,7 @@
             return { label: a.name, href: '#/reports/' + chosen.id + '/' + a.id, sub: [lv !== 'region' ? parentName(a) : '', a.joint ? 'incl. ' + a.joint + ' joint center' + (a.joint > 1 ? 's' : '') : ''].filter(Boolean).join(' · '), male: a.male, female: a.female, other: a.other, total: a.total, extra: decs ? (a.decisions || 0) : undefined };
           }), { first: ({ region: 'Region', zone: 'Zone', field: 'Field' })[lv], extraHead: decs ? 'Decisions' : '' });
         }).join('') +
-        (rep.perVenue && rep.perVenue.length ? barCard('venue', 'By venue', rep.perVenue.map(function (x) { return { label: x.venue, sub: x.center && x.center !== x.venue ? x.center : '', male: x.male, female: x.female, other: x.other, total: x.total }; }), { first: 'Venue' }) : '') +
+        (rep.perVenue && rep.perVenue.length ? barCard('venue', 'By center', rep.perVenue.map(function (x) { return { label: x.venue, sub: x.center && x.center !== x.venue ? x.center : '', male: x.male, female: x.female, other: x.other, total: x.total }; }), { first: 'Center' }) : '') +
         barCard('center', 'By center', rep.perCenter.map(function (x) {
           var dc = decs ? (decs.byCenter.filter(function (y) { return y.center === x.center; })[0] || { total: 0 }) : null;
           return { label: x.center, male: x.male, female: x.female, other: x.other, total: x.total, extra: dc ? dc.total : undefined };
@@ -2118,8 +2190,11 @@
       return '<div class="feed"><div style="min-width:0"><a href="#/person/' + esc(p.id) + '" data-act="closeSheet"><b>' + esc(p.name) + '</b></a><div class="sub">' + esc([p.gender, p.center, p.church].filter(Boolean).join(' · ')) + '</div><div style="margin-top:4px">' + contactLinks(p) + '</div></div></div>';
     }).join('') : '<div class="hint">No one.</div>', (people.length && has('rep.export') ? '<button class="btn soft" id="lsXl">' + I.download + 'Excel</button>' : '') + '<button class="btn ghost" data-act="closeSheet">Close</button>');
     if ($('lsXl')) $('lsXl').onclick = function () {
-      downloadXlsx(title, ['ID', 'Name', 'Gender', 'Phone (Orange)', 'Phone (Lonestar)', 'Email', 'Church', 'Community', 'Last center', 'Meetings'],
-        people.map(function (p) { return [p.id, p.name, p.gender, p.phone1, p.phone2, p.email, p.church, p.community, p.center, p.meetings]; })).catch(function (e) { toast(e.message, true); });
+      var me0 = S.boot.me, short = !me0.national && !(me0.areas || []).length;   // 2.20: center leaders get the short list
+      (short ? downloadXlsx(title, ['Name', 'Gender', 'Phone (Orange)', 'Phone (Lonestar)', 'Address (city, town or community)', 'Last center'],
+          people.map(function (p) { return [p.name, p.gender, p.phone1, p.phone2, p.community, p.center]; }))
+        : downloadXlsx(title, ['ID', 'Name', 'Gender', 'Phone (Orange)', 'Phone (Lonestar)', 'Email', 'Church', 'Community', 'Last center', 'Meetings'],
+          people.map(function (p) { return [p.id, p.name, p.gender, p.phone1, p.phone2, p.email, p.church, p.community, p.center, p.meetings]; }))).catch(function (e) { toast(e.message, true); });
     };
   }
 
@@ -2147,6 +2222,8 @@
       case 'catsEdit': return catsSheet();
       case 'orPer': M.orPer = el.dataset.v; return L.route();
       case 'orCat': M.orCat = el.dataset.v; return L.route();
+      case 'orAll': M.orAll = !!el.dataset.v; return L.route();
+      case 'orAud': M.orAud = el.dataset.v; return L.route();
       case 'orExcel': return orExcel();
       case 'countsSave':
         busy(el, true);
@@ -2155,18 +2232,18 @@
       case 'hostShare': return M.cur && M.cur.id === el.dataset.id ? hostShare(M.cur) : null;
       case 'venueNew': return M.cur ? venueSheet(M.cur, { id: '', name: '', location: '', contact1: '', contact2: '' }) : null;
       case 'venueRemove':
-        if (!confirm('Remove this venue from the meeting?')) return;
+        if (!confirm('Remove this center from the meeting?')) return;
         busy(el, true, 'Removing…');
-        return api('venueRemove', el.dataset.id).then(function () { L.closeSheet(); toast('Venue removed'); L.route(); }).catch(function (x) { busy(el, false); toast(x.message, true); });
+        return api('venueRemove', el.dataset.id).then(function () { L.closeSheet(); toast('Center removed'); L.route(); }).catch(function (x) { busy(el, false); toast(x.message, true); });
       case 'venueEdit': { var cv = M.cur && M.cur.venues.filter(function (x) { return x.id === el.dataset.id; })[0]; return cv ? venueSheet(M.cur, cv) : null; }
       case 'typeUsual':
-        if (!confirm('New meetings of this type will start with this meeting\'s venues, contact numbers, form, decisions, Zoom time and teams. Continue?')) return;
+        if (!confirm('New meetings of this type will start with this meeting\'s centers, contact numbers, form, decisions, Zoom time and teams. Continue?')) return;
         busy(el, true, 'Saving…');
         return api('seriesSave', { id: el.dataset.s, setupFrom: el.dataset.id }).then(function () { toast('Saved as the usual setup'); M.series = null; L.route(); }).catch(function (x) { busy(el, false); toast(x.message, true); });
       case 'editMeeting': return Promise.all([api('meetingGet', el.dataset.id), loadBasics(), M.meetings ? null : api('meetingsList').then(function (r) { M.meetings = r; })]).then(function (r) { meetingEditor(r[0]); }).catch(function (x) { toast(x.message, true); });
       case 'setStatus': {
         var v = el.dataset.v;
-        if (v === 'closed' && !confirm('Close ' + (el.dataset.name || 'this meeting') + '?\n\nRegistration stops at every venue. Reports and Excel stay. You can reopen it later.')) return;
+        if (v === 'closed' && !confirm('Close ' + (el.dataset.name || 'this meeting') + '?\n\nRegistration stops at every center. Reports and Excel stay. You can reopen it later.')) return;
         busy(el, true, 'Working…');
         return api('meetingSetStatus', el.dataset.id, v).then(function () { toast(v === 'open' ? 'Meeting is open' : 'Meeting closed'); L.route(); }).catch(function (x) { busy(el, false); toast(x.message, true); });
       }
@@ -2191,6 +2268,7 @@
         if (was !== 'years' && M.repTab !== 'years' && M.repData && M.repData.rep) return drawReport();
         return L.route();
       }
+      case 'centerEdit': return L.loadAll(['centers']).then(function () { L.openCenter(el.dataset.id); }).catch(function (x) { toast(x.message, true); });
       case 'exportMeeting':
         busy(el, true, 'Preparing…');
         return api('exportRows', el.dataset.id, el.dataset.c || '').then(function (r) { return downloadXlsx(r.name, r.head, r.rows); }).then(function () { busy(el, false); toast('Downloaded'); })

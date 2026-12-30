@@ -1,7 +1,7 @@
 /* LivingSeed Meetings — app (phase 1: single login, team, roles, centers) */
 (function () {
   'use strict';
-  var APP_VERSION = '2.19.2';
+  var APP_VERSION = '2.20';
   var CFG = window.LS_CONFIG || {};
   var API_URL = String(CFG.API_URL || '').trim();
   var SESSION_KEY = 'ls_session', LASTWAY_KEY = 'ls_lastWay';
@@ -119,7 +119,7 @@
     USER_ADD: 'Added a person', USER_EDIT: 'Changed a person', USER_ON: 'Switched a person on', USER_OFF: 'Switched a person off',
     ROLE_ADD: 'Created a role', ROLE_EDIT: 'Changed a role', ROLE_DELETE: 'Deleted a role', SHARE_INFO: 'Shared sign-in details', CODE_NEW: 'Gave a new setup code', CENTER_ADD: 'Added a center',
     CENTER_EDIT: 'Changed a center', AREA_DELETE: 'Deleted a region, zone or field', OUTREACH_CATS: 'Changed the outreach list', COUNTS: 'Entered the numbers at an outreach', CENTER_ON: 'Switched a center on', CENTER_OFF: 'Switched a center off', SETUP: 'Setup', SIGN_OUT_ALL: 'Signed out on all phones' };
-  var SCOPES = { national: 'Nationwide', region: 'Their region(s)', zone: 'Their zone(s)', field: 'Their field(s)', center: 'Own center(s)', either: 'Nationwide or chosen centers' };
+  var SCOPES = { national: 'Nationwide', region: 'Their region(s)', zone: 'Their zone(s)', field: 'Their field(s)', center: 'A field (every center it has), or chosen centers of it', either: 'Nationwide or chosen centers' };
   var AREA_LEVELS = ['region', 'zone', 'field'], AREA_WORD = { region: 'Region', zone: 'Zone', field: 'Field' };
   /* ---- Region › Zone › Field (from bootstrap) ---- */
   function geo() { return (S.boot && S.boot.geo) || { areas: [], centerFields: {} }; }
@@ -127,6 +127,7 @@
   function areaPath(id) { var out = [], a = areaById(id), n = 0; while (a && n++ < 5) { out.unshift(a.name); a = areaById(a.parentId); } return out.join(' › '); }
   function areaWithin(id, list) { var a = areaById(id), n = 0; while (a && n++ < 5) { if (list.indexOf(a.id) >= 0) return true; a = areaById(a.parentId); } return false; }
   function placeText(x) {   // a person's place: their areas, their centers, or Nationwide
+    if (x.areas && x.areas.length && x.centers && x.centers.length) return x.areas.map(function (a) { return (areaById(a) || {}).name || a; }).join(', ') + ' › ' + x.centers.map(centerName).join(', ');   // 2.20
     if (x.areas && x.areas.length) return x.areas.map(function (a) { return (areaById(a) || {}).name || a; }).join(', ');
     if (x.centers && x.centers.length) return x.centers.map(centerName).join(', ');
     return 'Nationwide';
@@ -134,7 +135,7 @@
   function myPlace() {
     var me = S.boot.me;
     if ((me.roles || []).length > 1) return me.roles.map(function (r) { return r.place; }).filter(function (x, i, l) { return x && l.indexOf(x) === i; }).join(', ');
-    return me.national ? 'Nationwide' : me.areaLevel ? me.areaNames.join(', ') : me.centerNames.join(', ');
+    return me.national ? 'Nationwide' : me.areaLevel ? me.areaNames.join(', ') : (me.roles && me.roles[0] && me.roles[0].place) || me.centerNames.join(', ');
   }
 
   /* ---------------- start ---------------- */
@@ -319,13 +320,13 @@
     var c = S.boot.can, out = [{ r: 'home', l: 'Home', i: I.home }];
     if (window.LS.navExtra) out = out.concat(window.LS.navExtra(S.boot));
     if (c.team) out.push({ r: 'team', l: 'Team', i: I.team });
-    out.push({ r: 'centers', l: 'Centers', i: I.centers });
+    out.push({ r: 'centers', l: 'Structure', i: I.centers });   // 2.20: regions › zones › fields › their centers
     if (c.roles) out.push({ r: 'roles', l: 'Roles', i: I.roles });
     if (c.activity) out.push({ r: 'activity', l: 'Activity', i: I.activity });
     out.push({ r: 'account', l: 'Account', i: I.account });
     return out;
   }
-  var TITLES = { home: 'Home', team: 'Team', centers: 'Centers', roles: 'Roles and permissions', activity: 'Activity', account: 'Account' };
+  var TITLES = { home: 'Home', team: 'Team', centers: 'Structure', roles: 'Roles and permissions', activity: 'Activity', account: 'Account' };
 
   function route() {
     if (!S.boot) return;
@@ -379,7 +380,7 @@
     (window.LS.homeTiles ? window.LS.homeTiles(b, tile) : []).forEach(function (x) { if (Array.isArray(x)) T[x[0]] = x[1]; });
     if (me.outreach && me.outreachUrl) T.outreach = tile(esc(me.outreachUrl), I.outreach, 'Outreach Tracker', me.outreach === 'Admin' ? 'You are an Admin there' : 'Programs, centers, children', false);
     if (c.team) T.team = tile('#/team', I.team, 'Team', canAddUsers() ? 'Add people, roles, PINs' : 'See the team');
-    T.centers = tile('#/centers', I.centers, 'Centers', c.manageCenters ? 'The list of centers' : (me.national ? 'All centers' : 'Your center'));
+    T.centers = tile('#/centers', I.centers, 'Structure', c.manageCenters ? 'Regions, zones, fields and their centers' : (me.national ? 'Regions, zones, fields and centers' : 'Your field and its centers'));
     if (c.roles) T.roles = tile('#/roles', I.roles, 'Roles', 'Create roles, tick permissions');
     if (c.activity) T.activity = tile('#/activity', I.activity, 'Activity', 'Who did what, when');
     T.account = tile('#/account', I.account, 'Account', 'PIN, sign out');
@@ -474,10 +475,26 @@
       extra: u ? u.extra.slice() : [], removed: u ? u.removed.slice() : [], outreach: !!(u && u.outreach) };
     var NAT_TOP = ['SUPER_ADMIN', 'NATIONAL_COORDINATOR', 'ADMIN'];
     var centersAvail = S.cache.centers.filter(function (c) { return c.status === 'active' && (S.boot.me.national || S.boot.me.centers.indexOf(c.id) >= 0); });
+    // 2.20: center roles (center leader, assistant, registrar) are placed in a field: every center it has, or only some of them
+    var meB = S.boot.me, fieldsAvail = geo().areas.filter(function (a) { return a.level === 'field' && (meB.national || areaWithin(a.id, meB.areas || []) || (meB.homeFields || []).indexOf(a.id) >= 0); })
+      .sort(function (a, b) { return areaPath(a.id).localeCompare(areaPath(b.id)); });
+    var centersOfF = function (f) { return centersAvail.filter(function (c) { return (c.fields || []).indexOf(f) >= 0; }); };
+    var roleScope = function (id) { return (roleById(id) || {}).scope; };
+    if (!u && roleScope(st.roleId) === 'center' && fieldsAvail.length === 1) { st.areas = [fieldsAvail[0].id]; st.centers = []; }
+    var fieldPlace = function (sel, idx) {   // field chips (one), then optional centers of that field
+      var f = sel.areas[0] || '', cs = f ? centersOfF(f) : [];
+      var pre = idx === undefined ? '' : ' data-i="' + idx + '"';
+      return '<div class="chips">' + (fieldsAvail.length ? fieldsAvail.map(function (a) { return '<button type="button" class="ch' + (a.id === f ? ' on' : '') + '" data-act="pickField"' + pre + ' data-id="' + esc(a.id) + '" title="' + esc(areaPath(a.id)) + '">' + esc(a.name) + '</button>'; }).join('')
+          : '<span class="sub">No fields yet. Add them under Structure.</span>') + '</div>' +
+        (f && cs.length ? '<p class="help" style="margin-top:8px">Only at some centers of ' + esc((areaById(f) || {}).name) + '? Tick them. Nothing ticked = every center of the field, also those it adds later.</p><div class="chips">' +
+          cs.map(function (c) { return '<button type="button" class="ch' + (sel.centers.indexOf(c.id) >= 0 ? ' on' : '') + '" data-act="' + (idx === undefined ? 'toggleCenter' : 'moreCenter') + '"' + pre + ' data-id="' + esc(c.id) + '">' + esc(c.name) + '</button>'; }).join('') + '</div>'
+          : f ? '<p class="help" style="margin-top:8px">They work at every center ' + esc((areaById(f) || {}).name) + ' adds for its meetings.</p>' : '');
+    };
 
     var placeChips = function (role, sel, idx) {
       var me = S.boot.me, isA = AREA_LEVELS.indexOf(role.scope) >= 0;
       if (role.scope === 'national') return '<p class="help">Nationwide</p>';
+      if (role.scope === 'center' && fieldsAvail.length) return fieldPlace(sel, idx);
       if (isA) {
         var al = geo().areas.filter(function (a) { return a.level === role.scope && (me.national || areaWithin(a.id, me.areas || [])); });
         return '<div class="chips">' + (al.length ? al.map(function (a) { return '<button type="button" class="ch' + (sel.areas.indexOf(a.id) >= 0 ? ' on' : '') + '" data-act="moreArea" data-i="' + idx + '" data-id="' + esc(a.id) + '">' + esc(a.name) + '</button>'; }).join('') : '<span class="sub">No ' + role.scope + 's yet.</span>') + '</div>';
@@ -500,7 +517,8 @@
     var body = function () {
       var role = roleById(st.roleId) || {};
       var isArea = AREA_LEVELS.indexOf(role.scope) >= 0;
-      var showCenters = role.scope !== 'national' && !isArea;
+      var byField = role.scope === 'center' && (fieldsAvail.length > 0 || !centersAvail.length);
+      var showCenters = role.scope !== 'national' && !isArea && !byField;
       var me = S.boot.me;
       var areasAvail = isArea ? geo().areas.filter(function (a) { return a.level === role.scope && (me.national || areaWithin(a.id, me.areas || [])); }) : [];
       return '<label class="l" for="uName">Name</label><input id="uName" value="' + esc(u ? u.name : '') + '" autocapitalize="words" placeholder="First and last name">' +
@@ -509,11 +527,12 @@
         '<p class="help">Give at least one. With a phone number, they get a setup code to choose their PIN.</p>' +
         '<label class="l" for="uRole">Role</label><select id="uRole">' + giveRoles.map(function (r) { return '<option value="' + esc(r.id) + '"' + (r.id === st.roleId ? ' selected' : '') + '>' + esc(r.name) + ' · level ' + r.level + '</option>'; }).join('') + '</select>' +
         '<p class="help">' + esc(SCOPES[role.scope] || '') + '</p>' +
+        (byField ? '<label class="l">Field</label><div id="uField">' + fieldPlace(st) + '</div>' : '') +
         (showCenters ? '<label class="l">Center' + (S.boot.me.national ? 's' : '') + (role.scope === 'either' ? ' <span class="sub">(leave empty for nationwide)</span>' : '') + '</label><div class="chips" id="uCenters">' +
-          (centersAvail.length ? centersAvail.map(function (c) { return '<button type="button" class="ch' + (st.centers.indexOf(c.id) >= 0 ? ' on' : '') + '" data-act="toggleCenter" data-id="' + esc(c.id) + '">' + esc(c.name) + '</button>'; }).join('') : '<p class="sub">No centers yet. Add them under Centers first.</p>') + '</div>' : '') +
+          (centersAvail.length ? centersAvail.map(function (c) { return '<button type="button" class="ch' + (st.centers.indexOf(c.id) >= 0 ? ' on' : '') + '" data-act="toggleCenter" data-id="' + esc(c.id) + '">' + esc(c.name) + '</button>'; }).join('') : '<p class="sub">No centers yet. Fields add them for their meetings.</p>') + '</div>' : '') +
         (isArea ? '<label class="l">' + AREA_WORD[role.scope] + (areasAvail.length > 1 ? '(s)' : '') + '</label><div class="chips" id="uAreas">' +
           (areasAvail.length ? areasAvail.map(function (a) { return '<button type="button" class="ch' + (st.areas.indexOf(a.id) >= 0 ? ' on' : '') + '" data-act="toggleArea" data-id="' + esc(a.id) + '" title="' + esc(areaPath(a.id)) + '">' + esc(a.name) + '</button>'; }).join('')
-            : '<p class="sub">No ' + role.scope + 's yet. Add them under Centers → Structure.</p>') + '</div>' +
+            : '<p class="sub">No ' + role.scope + 's yet. Add them under Structure.</p>') + '</div>' +
           '<p class="help">They lead every center in it, see its meetings, reports and team, and its outreaches in the Outreach Tracker.</p>' : '') +
         (NAT_TOP.indexOf(st.roleId) >= 0 ? '<p class="help" style="margin-top:14px">' + I.outreach + ' This role is an Admin in the Outreach Tracker automatically.</p>'
           : st.roleId === 'OUTREACH_ONLY' ? '<p class="help" style="margin-top:14px">' + I.outreach + ' Opens the Outreach Tracker only. An Outreach Admin gives their center there.</p>'
@@ -557,7 +576,16 @@
       bindRole();
     };
     var bindRole = function () {
-      $('uRole').addEventListener('change', function () { st.roleId = this.value; st.extra = []; st.removed = []; redraw(); });
+      $('uRole').addEventListener('change', function () {
+        var was = roleScope(st.roleId); st.roleId = this.value; st.extra = []; st.removed = [];
+        var now = roleScope(st.roleId);
+        if (was !== now) {   // 2.20: a field for center roles, an area for area roles
+          st.areas = now === 'center' && fieldsAvail.length === 1 ? [fieldsAvail[0].id] : now === 'center' && (meB.homeFields || []).length === 1 ? meB.homeFields.slice() : [];
+          if (now !== 'center' && now !== 'either') st.centers = [];
+          if (now === 'center') st.centers = [];
+        }
+        redraw();
+      });
       Array.prototype.forEach.call($('sheetBox').querySelectorAll('.moreRole'), function (sel) {
         sel.addEventListener('change', function () { var x = st.more[Number(sel.dataset.i)]; x.roleId = sel.value; x.centers = []; x.areas = []; redraw(); });
       });
@@ -565,6 +593,12 @@
     openSheet(u ? u.name : 'Add a person', body(), '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="uSave">' + (u ? 'Save changes' : 'Add person') + '</button>');
     bindRole();
     S.sheetHandler = function (act, el) {
+      if (act === 'pickField') {   // 2.20: one field; its centers (if any) can then be narrowed
+        var tgt = el.dataset.i !== undefined ? st.more[Number(el.dataset.i)] : st;
+        var same = tgt.areas[0] === el.dataset.id;
+        tgt.areas = same ? [] : [el.dataset.id]; tgt.centers = [];
+        redraw(); return true;
+      }
       if (act === 'moreAdd') { st.more.push({ roleId: (giveRoles[giveRoles.length - 1] || {}).id, centers: [], areas: [] }); redraw(); return true; }
       if (act === 'moreDel') { st.more.splice(Number(el.dataset.i), 1); redraw(); return true; }
       if (act === 'moreCenter' || act === 'moreArea') {
@@ -694,7 +728,7 @@
 
   /* ---------------- centers ---------------- */
   function viewCenters() {
-    setView('<div class="hint">Loading centers…</div>');
+    setView('<div class="hint">Loading the structure…</div>');
     Promise.all([loadAll(['centers']), api('areasList').then(function (a) { S.cache.areas = a; })]).then(renderCenters).catch(failView);
   }
   function refreshGeo() { S.quietCall = true; return api('bootstrap').then(function (b) { S.boot.geo = b.geo; S.boot.centerNames = b.centerNames; }); }
@@ -711,29 +745,31 @@
     };
     var head = function (a, addLevel) {
       return '<div class="tr-h"><span class="tr-lv">' + AREA_WORD[a.level] + '</span><button class="tr-name' + (a.status !== 'active' ? ' off' : '') + '" data-act="openArea" data-id="' + esc(a.id) + '">' + esc(a.name) + '</button>' +
-        '<span class="sub tr-meta">' + a.centers + ' center' + (a.centers === 1 ? '' : 's') + (a.leaders.length ? ' · ' + esc(a.leaders.map(function (l) { return l.name; }).join(', ')) : '') + '</span>' +
+        '<span class="sub tr-meta">' + a.centers + ' center' + (a.centers === 1 ? '' : 's') + (a.level === 'field' && a.team ? ' · ' + a.team + ' ' + (a.team === 1 ? 'person' : 'people') : '') + (a.leaders.length ? ' · ' + esc(a.leaders.map(function (l) { return l.name; }).join(', ')) : '') + '</span>' +
         (can && addLevel && a.status === 'active' ? '<button class="btn ghost mini" data-act="addArea" data-level="' + addLevel + '" data-parent="' + esc(a.id) + '">' + I.plus + AREA_WORD[addLevel] + '</button>' : '') + '</div>';
     };
-    var chip = function (c) { return '<button class="ch' + (c.status !== 'active' ? ' off' : '') + '" data-act="openCenter" data-id="' + esc(c.id) + '">' + esc(c.name) + (c.joint ? ' <span class="pill b" style="padding:1px 6px">joint</span>' : '') + '</button>'; };
+    var chip = function (c) { return '<a class="ch' + (c.status !== 'active' ? ' off' : '') + '" href="#/center/' + esc(c.id) + '">' + esc(c.name) + (c.joint ? ' <span class="pill b" style="padding:1px 6px">joint</span>' : '') + '</a>'; };   // 2.20: a center's page and history
     var regions = kids('', 'region').filter(visible);
     var tree = regions.map(function (r) {
       return '<div class="tr-region">' + head(r, 'zone') + kids(r.id, 'zone').filter(visible).map(function (z) {
         return '<div class="tr-zone">' + head(z, 'field') + kids(z.id, 'field').filter(visible).map(function (f) {
           var fc = centersOf(f.id);
-          return '<div class="tr-field">' + head(f) + '<div class="chips" style="margin:6px 0 2px 4px">' + (fc.length ? fc.map(chip).join('') : '<span class="sub">No centers yet</span>') + '</div></div>';
+          return '<div class="tr-field">' + head(f) + '<div class="chips" style="margin:6px 0 2px 4px">' + (fc.length ? fc.map(chip).join('') : '<span class="sub">No centers yet: the field adds them for its meetings</span>') + '</div></div>';
         }).join('') + '</div>';
       }).join('') + '</div>';
     }).join('');
     var loose = cs.filter(function (c) { return !(c.fields || []).length; });
-    setView('<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1"><h2>Centers</h2><p class="sub">' + cs.filter(function (c) { return c.status === 'active'; }).length + ' active</p></div>' +
-      (can ? '<button class="btn ghost" data-act="addArea" data-level="region">' + I.plus + 'Region</button><button class="btn" data-act="addCenter">' + I.plus + 'Center</button>' : '') + '</div>' +
-      (regions.length ? '<div class="card tree" style="margin-top:12px">' + tree + '</div>' : (can ? '<div class="card" style="margin-top:12px"><b>Structure</b><p class="sub" style="margin-top:4px">Add your regions, then their zones and fields, and put each center in its field (a joint center in several fields).</p></div>' : '')) +
+    var nF = areas.filter(function (a) { return a.level === 'field' && a.status === 'active'; }).length;
+    setView('<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1"><h2>Structure</h2><p class="sub">' + regions.length + ' region' + (regions.length === 1 ? '' : 's') + ' · ' + nF + ' field' + (nF === 1 ? '' : 's') + ' · ' + cs.filter(function (c) { return c.status === 'active'; }).length + ' centers</p></div>' +
+      (can ? '<button class="btn" data-act="addArea" data-level="region">' + I.plus + 'Region</button>' : '') + '</div>' +
+      (regions.length ? '<div class="card tree" style="margin-top:12px">' + tree + '</div><p class="help">Each field adds its own centers when it takes part in a meeting (a Women\'s Center, a Men\'s Center…). Tap a center to see every meeting held there.</p>'
+        : (can ? '<div class="card" style="margin-top:12px"><b>Start here</b><p class="sub" style="margin-top:4px">Add your regions, then their zones and fields. Then add the leaders and registrars of each field in Team. Fields add their own centers for their meetings.</p></div>' : '')) +
       (loose.length ? '<div class="group-h">' + (regions.length ? 'Not placed in a field yet' : 'Centers') + '</div><div class="list">' + loose.map(function (c) {
         return '<button class="item' + (c.status !== 'active' ? ' off' : '') + '" data-act="openCenter" data-id="' + esc(c.id) + '"><div class="av">' + I.centers.replace('<svg', '<svg width="22" height="22"') + '</div>' +
           '<div class="t"><div class="n">' + esc(c.name) + '</div><div class="m">' + esc([c.location, c.leaders.length ? 'Leader: ' + c.leaders.join(', ') : 'No leader yet', c.team + ' on the team'].filter(Boolean).join(' · ')) + '</div></div>' +
           (c.status !== 'active' ? '<span class="pill r">Switched off</span>' : '') + '</button>';
       }).join('') + '</div>' : '') +
-      (!cs.length && !regions.length ? '<div class="hint">' + (can ? 'No centers yet. Add the first one.' : 'No centers yet.') + '</div>' : ''));
+      (!cs.length && !regions.length && !can ? '<div class="hint">Nothing here yet.</div>' : ''));
   }
   function openArea(id, level, parentId) {
     var a = id ? (S.cache.areas || []).filter(function (x) { return x.id === id; })[0] : null;
@@ -781,7 +817,7 @@
       var p = { id: c ? c.id : '', name: $('cName').value, location: $('cLoc').value, notes: $('cNotes').value };
       if ($('cFields')) p.fields = Array.prototype.map.call($('cFields').querySelectorAll('input:checked'), function (x) { return x.dataset.f; });
       api('centerSave', p)
-        .then(function () { closeSheet(); toast('Saved'); return refreshGeo().then(viewCenters); })
+        .then(function () { closeSheet(); toast('Saved'); return refreshGeo().then(function () { S.cache.centers = null; route(); }); })
         .catch(function (e) { busy(btn, false); toast(e.message, true); });
     };
   }
@@ -894,7 +930,7 @@
       }
       case 'toggleCenterStatus': {
         var c = S.cache.centers.filter(function (x) { return x.id === el.dataset.id; })[0];
-        return api('centerSetStatus', c.id, c.status !== 'active').then(function () { closeSheet(); toast('Saved'); return loadAll(['centers']).then(renderCenters); }).catch(function (x) { toast(x.message, true); });
+        return api('centerSetStatus', c.id, c.status !== 'active').then(function () { closeSheet(); toast('Saved'); return loadAll(['centers']).then(function () { route(); }); }).catch(function (x) { toast(x.message, true); });
       }
       case 'changePin': {
         var a = $('pNew').value.trim(), b = $('pNew2').value.trim(), o = $('pOld') ? $('pOld').value.trim() : '';
@@ -916,7 +952,7 @@
   window.LS = {
     S: S, api: api, esc: esc, initials: initials, toast: toast, busy: busy, setView: setView, failView: failView,
     openSheet: openSheet, closeSheet: closeSheet, I: I, has: has, loadAll: loadAll, centerName: centerName,
-    route: route, sget: sget, fresh: fresh, cget: cget, cset: cset, geo: geo, areaPath: areaPath, areaWithin: areaWithin, sset: sset, phoneForWa: phoneForWa, appUrl: appUrl, progress: progress,
+    route: route, sget: sget, fresh: fresh, cget: cget, cset: cset, geo: geo, areaPath: areaPath, areaWithin: areaWithin, areaById: areaById, openCenter: openCenter, loadAll: loadAll, sset: sset, phoneForWa: phoneForWa, appUrl: appUrl, progress: progress,
     views: {}, hiddenRoutes: [], homeTiles: null, navExtra: null, titles: TITLES, actions: ACTIONS,
     onInstallable: function () { redrawInstall(); }
   };

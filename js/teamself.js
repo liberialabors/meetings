@@ -50,12 +50,14 @@
     api('assignmentsGet', m.id).then(function (rows) {
       T.team = rows;
       var card = $('teamCard'); if (!card) return;
-      card.innerHTML = '<h3>Team for this meeting</h3><p class="sub">Who works the registration desk at each venue. Leaders can always register people.</p><div class="list" style="margin-top:10px">' +
+      card.innerHTML = '<h3>Team for this meeting</h3><p class="sub">Who works the registration desk at each center. Leaders can always register people.</p><div class="list" style="margin-top:10px">' +
         rows.map(function (r, i) {
+          var lead = (r.leaders || []).filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
           var own = r.team.filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
           var help = r.others.filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
-          return '<button class="item" data-act="teamOpen" data-i="' + i + '"><div class="t"><div class="n">' + esc(r.name) + '</div><div class="m">' +
-            esc((own.length ? own.join(', ') : 'The whole ' + r.center + ' team (' + r.team.length + ')') + (help.length ? ' + helpers: ' + help.join(', ') : '')) + '</div></div><span class="pill' + (r.chosen.length ? ' g' : '') + '">' +
+          var whole = r.field ? 'All registrars of ' + r.field + ' (' + r.team.length + ')' : 'The whole ' + r.center + ' team (' + r.team.length + ')';
+          return '<button class="item" data-act="teamOpen" data-i="' + i + '"><div class="t"><div class="n">' + esc(r.name) + (r.field ? ' <span class="sub">· ' + esc(r.field) + '</span>' : '') + '</div><div class="m">' +
+            esc((lead.length ? 'Center leader: ' + lead.join(', ') + ' · ' : '') + (own.length ? own.join(', ') : whole) + (help.length ? ' + helpers: ' + help.join(', ') : '')) + '</div></div><span class="pill' + (r.chosen.length ? ' g' : '') + '">' +
             (own.length ? own.length + ' chosen' : 'All') + (help.length ? ' +' + help.length : '') + '</span></button>' +
             (r.teamOk ? '' : '<div class="state warn team-ok"><span>Team not confirmed yet. Check it, then confirm.</span><button class="btn mini" data-act="teamConfirm" data-i="' + i + '">Confirm team</button></div>');
         }).join('') + '</div>';
@@ -65,10 +67,12 @@
   function teamSheet(i) {
     var r = T.team[i];
     var box = function (u, sub) { return '<label class="check" data-n="' + esc(String(u.name).toLowerCase()) + '"><input type="checkbox" data-u="' + esc(u.id) + '"' + (r.chosen.indexOf(u.id) >= 0 ? ' checked' : '') + '><span>' + esc(u.name) + '<small>' + esc(sub) + '</small></span></label>'; };
-    var body = '<p class="sub" style="margin-top:12px"><b>' + esc(r.name) + '</b> is run by the <b>' + esc(r.center) + '</b> team. Tick who works its registration desk for ' + esc(T.m.name) + '. Tick nobody from ' + esc(r.center) + ' to let the whole team work.</p>' +
-      '<p class="l">' + esc(r.center) + ' team</p>' +
-      (r.team.length ? '<div class="checks">' + r.team.map(function (u) { return box(u, u.role); }).join('') + '</div>' : '<p class="sub">No assistants or registrars at this center yet. Add them in Team.</p>') +
-      (r.others.length ? '<p class="l">Helpers from other centers</p><input id="teamQ" type="search" placeholder="Search a name…" style="margin-bottom:6px"><div class="checks" id="teamOthers">' +
+    var home = r.field || r.center;   // 2.20: the registrars of the center's field are its team
+    var body = '<p class="sub" style="margin-top:12px">Tick the center leader and the registrars who work <b>' + esc(r.name) + '</b> for ' + esc(T.m.name) + '. Tick no registrar to let all of ' + esc(home) + ' work it.</p>' +
+      ((r.leaders || []).length ? '<p class="l">Center leader</p><div class="checks">' + r.leaders.map(function (u) { return box(u, u.role); }).join('') + '</div>' : '') +
+      '<p class="l">Registrars of ' + esc(home) + '</p>' +
+      (r.team.length ? '<div class="checks">' + r.team.map(function (u) { return box(u, u.role); }).join('') + '</div>' : '<p class="sub">No registrars in ' + esc(home) + ' yet. Add them in Team, placed in the field.</p>') +
+      (r.others.length ? '<p class="l">Helpers from elsewhere</p><input id="teamQ" type="search" placeholder="Search a name…" style="margin-bottom:6px"><div class="checks" id="teamOthers">' +
         (r.others.some(function (u) { return u.sameField; }) ? '<p class="group-h" style="margin-top:4px">In this field</p>' : '') +
         r.others.map(function (u, k) { return (k && u.sameField !== r.others[k - 1].sameField ? '<p class="group-h">Other fields</p>' : '') + box(u, u.role + ' · ' + u.center); }).join('') + '</div>' : '');
     L.openSheet('Team · ' + r.name, body, '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="teamSave">Save</button>');
@@ -80,7 +84,7 @@
       var btn = this, ids = Array.prototype.map.call($('sheetBox').querySelectorAll('input[data-u]:checked'), function (x) { return x.dataset.u; });
       busy(btn, true);
       api('assignmentsSave', T.m.id, r.venueId, ids).then(function () {
-        L.closeSheet(); toast(ids.length ? ids.length + ' chosen for ' + r.name : 'The whole ' + r.center + ' team works ' + r.name); loadTeam(T.m);
+        L.closeSheet(); toast(ids.length ? ids.length + ' chosen for ' + r.name : 'All of ' + (r.field || r.center) + ' works ' + r.name); loadTeam(T.m);
       }).catch(function (e) { busy(btn, false); toast(e.message, true); });
     };
   }
