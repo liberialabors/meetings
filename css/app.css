@@ -368,3 +368,16 @@ details.more summary::-webkit-details-marker{display:none}
 .findbox input:focus{box-shadow:none}
 .cu-card .findbox{margin:0 0 8px}
 .ra-list:not(.all):not(.searching) .ra-more{display:none}
+/* 2.18: outreach report */
+.or-n{border-top:1px solid var(--line)}
+.or-n>summary{list-style:none;cursor:pointer;padding:10px 2px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
+.or-n>summary::-webkit-details-marker{display:none}
+.or-n>summary::before{content:'›';display:inline-block;width:12px;color:var(--mute);transition:transform .15s}
+.or-n[open]>summary::before{transform:rotate(90deg)}
+.or-lv{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
+.or-t{flex-basis:100%;font-size:12.5px;color:var(--mute);padding-left:20px}
+.or-n .or-n{margin-left:14px}
+.or-m{display:block;padding:8px 0 8px 34px;border-top:1px dashed var(--line);text-decoration:none;color:inherit}
+.or-m b{display:block;font-size:14px}.or-m span{font-size:12.5px;color:var(--mute)}
+.item[disabled]{opacity:.85}
+.or-venue>summary b{font-weight:600}

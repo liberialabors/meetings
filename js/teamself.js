@@ -69,7 +69,8 @@
       '<p class="l">' + esc(r.center) + ' team</p>' +
       (r.team.length ? '<div class="checks">' + r.team.map(function (u) { return box(u, u.role); }).join('') + '</div>' : '<p class="sub">No assistants or registrars at this center yet. Add them in Team.</p>') +
       (r.others.length ? '<p class="l">Helpers from other centers</p><input id="teamQ" type="search" placeholder="Search a name…" style="margin-bottom:6px"><div class="checks" id="teamOthers">' +
-        r.others.map(function (u) { return box(u, u.role + ' · ' + u.center); }).join('') + '</div>' : '');
+        (r.others.some(function (u) { return u.sameField; }) ? '<p class="group-h" style="margin-top:4px">In this field</p>' : '') +
+        r.others.map(function (u, k) { return (k && u.sameField !== r.others[k - 1].sameField ? '<p class="group-h">Other fields</p>' : '') + box(u, u.role + ' · ' + u.center); }).join('') + '</div>' : '');
     L.openSheet('Team · ' + r.name, body, '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="teamSave">Save</button>');
     if ($('teamQ')) $('teamQ').oninput = function () {
       var q = this.value.trim().toLowerCase();

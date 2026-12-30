@@ -1,7 +1,7 @@
 /* LivingSeed Meetings — app (phase 1: single login, team, roles, centers) */
 (function () {
   'use strict';
-  var APP_VERSION = '2.17.0';
+  var APP_VERSION = '2.19.0';
   var CFG = window.LS_CONFIG || {};
   var API_URL = String(CFG.API_URL || '').trim();
   var SESSION_KEY = 'ls_session', LASTWAY_KEY = 'ls_lastWay';
@@ -118,7 +118,7 @@
   var ACTIONS = { SIGN_IN: 'Signed in', PIN_SET: 'Chose a PIN', PIN_CHANGE: 'Changed PIN', PIN_RESET: 'Reset a PIN', LOCKED: 'Locked (wrong PINs)',
     USER_ADD: 'Added a person', USER_EDIT: 'Changed a person', USER_ON: 'Switched a person on', USER_OFF: 'Switched a person off',
     ROLE_ADD: 'Created a role', ROLE_EDIT: 'Changed a role', ROLE_DELETE: 'Deleted a role', SHARE_INFO: 'Shared sign-in details', CODE_NEW: 'Gave a new setup code', CENTER_ADD: 'Added a center',
-    CENTER_EDIT: 'Changed a center', CENTER_ON: 'Switched a center on', CENTER_OFF: 'Switched a center off', SETUP: 'Setup', SIGN_OUT_ALL: 'Signed out on all phones' };
+    CENTER_EDIT: 'Changed a center', AREA_DELETE: 'Deleted a region, zone or field', OUTREACH_CATS: 'Changed the outreach list', COUNTS: 'Entered the numbers at an outreach', CENTER_ON: 'Switched a center on', CENTER_OFF: 'Switched a center off', SETUP: 'Setup', SIGN_OUT_ALL: 'Signed out on all phones' };
   var SCOPES = { national: 'Nationwide', region: 'Their region(s)', zone: 'Their zone(s)', field: 'Their field(s)', center: 'Own center(s)', either: 'Nationwide or chosen centers' };
   var AREA_LEVELS = ['region', 'zone', 'field'], AREA_WORD = { region: 'Region', zone: 'Zone', field: 'Field' };
   /* ---- Region › Zone › Field (from bootstrap) ---- */
@@ -740,16 +740,20 @@
     var can = S.boot.can.manageCenters;
     level = a ? a.level : level; parentId = a ? a.parentId : parentId;
     var parent = parentId ? (S.cache.areas || []).filter(function (x) { return x.id === parentId; })[0] : null;
-    var body = (parent ? '<p class="sub" style="margin-top:12px">In ' + esc(areaPath(parent.id) || parent.name) + '</p>' : '') +
+    // 2.18: a zone can move to another region, a field to another zone
+    var parents = level === 'region' ? [] : (S.cache.areas || []).filter(function (x) { return x.level === (level === 'zone' ? 'region' : 'zone') && (x.status === 'active' || x.id === parentId); })
+      .sort(function (x, y) { return areaPath(x.id).localeCompare(areaPath(y.id)); });
+    var body = (a && can && parents.length > 1 ? '<label class="l" for="aParent">In ' + (level === 'zone' ? 'region' : 'zone') + '</label><select id="aParent">' + parents.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === parentId ? ' selected' : '') + '>' + esc(areaPath(x.id) || x.name) + '</option>'; }).join('') + '</select>'
+        : parent ? '<p class="sub" style="margin-top:12px">In ' + esc(areaPath(parent.id) || parent.name) + '</p>' : '') +
       '<label class="l" for="aName">' + AREA_WORD[level] + ' name</label><input id="aName" value="' + esc(a ? a.name : '') + '"' + (can ? '' : ' disabled') + ' placeholder="' + (level === 'region' ? 'e.g. Central Region' : level === 'zone' ? 'e.g. Montserrado East' : 'e.g. Paynesville') + '">' +
       '<label class="l" for="aNotes">Notes</label><textarea id="aNotes" rows="2"' + (can ? '' : ' disabled') + '>' + esc(a ? a.notes || '' : '') + '</textarea>' +
       (a ? '<p class="l">Leaders</p><p class="sub">' + (a.leaders.length ? a.leaders.map(function (l) { return esc(l.name + ' (' + l.role + ')'); }).join(', ') : 'None yet. Add them in Team with the role ' + ({ region: 'Regional Coordinator', zone: 'Zonal Leader', field: 'Field Leader' })[level] + '.') + '</p>' : '') +
-      (a && can ? '<div style="margin-top:16px"><button class="btn ' + (a.status === 'active' ? 'danger' : 'soft') + '" data-act="areaStatus" data-id="' + esc(a.id) + '">' + (a.status === 'active' ? 'Switch off' : 'Switch on') + '</button></div>' : '');
+      (a && can ? '<div style="margin-top:16px"><button class="btn ' + (a.status === 'active' ? 'danger' : 'soft') + '" data-act="areaStatus" data-id="' + esc(a.id) + '">' + (a.status === 'active' ? 'Switch off' : 'Switch on') + '</button><button class="btn danger" style="margin-left:8px" data-act="areaDelete" data-id="' + esc(a.id) + '">Delete</button></div>' : '');
     openSheet(a ? a.name : 'New ' + AREA_WORD[level].toLowerCase(), body, can ? '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="aSave">' + (a ? 'Save' : 'Add') + '</button>' : '<button class="btn ghost" data-act="closeSheet">Close</button>');
     if (!can) return;
     $('aSave').onclick = function () {
       var btn = this; busy(btn, true);
-      api('areaSave', { id: a ? a.id : '', name: $('aName').value, level: level, parentId: parentId || '', notes: $('aNotes').value })
+      api('areaSave', { id: a ? a.id : '', name: $('aName').value, level: level, parentId: ($('aParent') && $('aParent').value) || parentId || '', notes: $('aNotes').value })
         .then(function () { closeSheet(); toast('Saved'); return refreshGeo().then(viewCenters); })
         .catch(function (e) { busy(btn, false); toast(e.message, true); });
     };
@@ -882,6 +886,12 @@
         return api('areaSetStatus', ar.id, ar.status !== 'active').then(function () { closeSheet(); toast('Saved'); return refreshGeo().then(viewCenters); }).catch(function (x) { busy(el, false); toast(x.message, true); });
       }
       case 'openCenter': return openCenter(el.dataset.id);
+      case 'areaDelete': {
+        var ad = (S.cache.areas || []).filter(function (x) { return x.id === el.dataset.id; })[0];
+        if (!ad || !confirm('Delete ' + AREA_WORD[ad.level].toLowerCase() + ' "' + ad.name + '" for good? Only possible when nothing uses it.')) return;
+        busy(el, true, 'Deleting…');
+        return api('areaDelete', ad.id).then(function () { closeSheet(); toast('Deleted'); return refreshGeo().then(viewCenters); }).catch(function (x) { busy(el, false); toast(x.message, true); });
+      }
       case 'toggleCenterStatus': {
         var c = S.cache.centers.filter(function (x) { return x.id === el.dataset.id; })[0];
         return api('centerSetStatus', c.id, c.status !== 'active').then(function () { closeSheet(); toast('Saved'); return loadAll(['centers']).then(renderCenters); }).catch(function (x) { toast(x.message, true); });
