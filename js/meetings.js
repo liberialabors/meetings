@@ -233,7 +233,7 @@
       var real = ms.filter(function (m) { return !m.practice; }), prOpen = ms.filter(function (m) { return m.practice && m.status === 'open'; })[0];
       view('<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1"><h2>Meetings</h2><p class="sub">' + real.length + ' meeting' + (real.length === 1 ? '' : 's') + '</p></div>' +
         (has('reg.import') ? '<a class="btn ghost" href="#/import">' + I.upload + 'Import</a>' : '') +
-        (canOutreach() ? '<button class="btn soft" data-act="outreachNew">' + I.plus + 'New outreach</button>' : '') +
+        (canOutreach() && !isNatEdit() ? '<button class="btn soft" data-act="outreachNew">' + I.plus + 'New outreach</button>' : '') +
         (canCreateAny() && (isNatEdit() || (M.series || []).some(function (t) { return t.canCreate && t.kind !== 'outreach'; })) ? '<button class="btn" data-act="newMeeting">' + I.plus + 'New meeting</button>' : '') + '</div>' +
         pracCard(ms, prOpen) + comingUpHTML(ms) +
         findBox('#mList', 'Find a meeting', real.length) +
@@ -727,7 +727,8 @@
       '<label class="l">Meeting type</label><div style="display:flex;gap:8px"><select id="mSeries">' + myTypes.filter(function (s) { return s.status !== 'off' || s.id === selS; }).map(function (s) { return '<option value="' + esc(s.id) + '"' + (selS === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select>' +
       (isNatEdit() ? '<button type="button" class="btn ghost" data-act="newSeries">' + I.plus + 'Type</button>' : '') + '</div>' +
       '<div style="display:flex;gap:10px"><div style="flex:1"><label class="l" for="mYear">Year</label><input id="mYear" inputmode="numeric" maxlength="4" value="' + esc(m ? m.year : pre && pre.year ? pre.year : String(new Date().getFullYear())) + '"></div>' +
-      '<div style="flex:2"><label class="l" for="mName">Name <span class="sub">(optional)</span></label><input id="mName" value="' + esc(m ? m.name : pre ? pre.name : '') + '" placeholder="e.g. MLR 2026"></div></div>' +
+      '</div><p class="sub" id="mNameLine" style="margin-top:8px">Name: <b id="mNameShow"></b> <button type="button" class="linkbtn" style="margin:0;padding:2px 4px" data-act="mNameEdit">Change</button></p>' +
+      '<div id="mNameBox" class="hidden"><label class="l" for="mName">Name</label><input id="mName" value="' + esc(m ? m.name : '') + '"></div>' +
       '<div style="display:flex;gap:10px"><div style="flex:1"><label class="l" for="mStart">Starts</label><input id="mStart" type="date" value="' + esc(m ? m.startDate : pre ? pre.startDate : '') + '"></div>' +
       '<div style="flex:1"><label class="l" for="mEnd">Ends</label><input id="mEnd" type="date" value="' + esc(m ? m.endDate : pre ? pre.endDate : '') + '"></div></div>' +
       '<div id="vBlock"><label class="l">Venues <span class="sub">(this meeting only)</span></label>' +
@@ -747,6 +748,15 @@
       '<details class="more" id="mPrev"><summary>Preview the form</summary><div id="mPrevBody"></div></details>';
     L.openSheet(m ? 'Edit ' + m.short : 'New meeting', body, '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="mSave">' + (m ? 'Save' : 'Create meeting') + '</button>');
     drawQs(); drawFs(); if ($('vList')) drawVs();
+    // 2.19.2: the name is made from the type and the year (or the month, for types held several times a year)
+    var autoName = function () {
+      var t = (M.series || []).filter(function (x) { return x.id === $('mSeries').value; })[0] || {}, y = $('mYear').value.trim(), sd = $('mStart').value;
+      if (t.freq && t.freq !== 'yearly' && /^\d{4}-\d\d/.test(sd)) return t.name + ' · ' + MONTHS[Number(sd.slice(5, 7)) - 1] + ' ' + sd.slice(0, 4);
+      return (t.name || '') + (y ? ' ' + y : '');
+    };
+    var showName = function () { if ($('mNameShow')) $('mNameShow').textContent = m && $('mNameBox').classList.contains('hidden') ? m.name : autoName(); };
+    ['mSeries', 'mYear', 'mStart'].forEach(function (id) { $(id).addEventListener(id === 'mSeries' ? 'change' : 'input', showName); $(id).addEventListener('change', showName); });
+    showName();
     // 2.19.1: national meetings: national ticks who takes part, they add the venues. Outreaches (and exclusive meetings): venues here.
     var kindOf = function () { var t = (M.series || []).filter(function (x) { return x.id === $('mSeries').value; })[0]; return t && t.kind === 'outreach' ? 'outreach' : 'national'; };
     var showBlocks = function () {
@@ -757,13 +767,13 @@
     showBlocks(); $('mSeries').addEventListener('change', showBlocks);
     $('mPrev').addEventListener('toggle', function () { if (this.open) drawPreview(); });
     // names used at earlier meetings, so the same place is spelled the same way
-    var sugDl = document.getElementById('vSug') || document.createElement('datalist'); sugDl.id = 'vSug'; $('vList').parentElement.appendChild(sugDl);
+    var sugDl = document.getElementById('vSug') || document.createElement('datalist'); sugDl.id = 'vSug'; ($('vList') ? $('vList').parentElement : $('sheetBody')).appendChild(sugDl);
     var fillSug = function (list) {
       M.vsug = list;
       sugDl.innerHTML = list.map(function (v) { return '<option value="' + esc(v.name) + '">' + esc((centerName(v.centerId) || '') + (v.last ? ' · ' + v.last : '')) + '</option>'; }).join('');
     };
     if (M.vsug) fillSug(M.vsug); else api('venueSuggestions').then(fillSug).catch(function () {});
-    $('vList').addEventListener('change', function (e) {
+    if ($('vList')) $('vList').addEventListener('change', function (e) {
       if (!e.target.classList.contains('vname') || !M.vsug) return;
       var hit = M.vsug.filter(function (v) { return v.name.toLowerCase() === e.target.value.trim().toLowerCase(); })[0];
       if (!hit) return;
@@ -784,6 +794,7 @@
       }).catch(function (e) { toast(e.message, true); });
     };
     S.sheetHandler = function (act, el) {
+      if (act === 'mNameEdit') { $('mNameBox').classList.remove('hidden'); $('mNameLine').classList.add('hidden'); if (!$('mName').value) $('mName').value = autoName(); $('mName').focus(); return true; }
       if (act === 'vaT') {
         var lv2 = leavesOf(el.dataset.id), all = lv2.every(function (x) { return st.va.indexOf(x) >= 0; });
         if (all) st.va = st.va.filter(function (x) { return lv2.indexOf(x) < 0; }); else lv2.forEach(function (x) { if (st.va.indexOf(x) < 0) st.va.push(x); });
@@ -827,10 +838,10 @@
     if ($('mZoom')) $('mZoom').addEventListener('change', function () { $('mZoomBox').classList.toggle('hidden', !this.checked); if (this.checked && $('zStart') && !$('zStart').value && $('mStart').value) $('zStart').value = $('mStart').value + 'T09:00'; });
     $('mSave').onclick = function () {
       var btn = this;
-      var vShown = $('vList') && !$('vBlock').classList.contains('hidden');
+      var vShown = !!$('vList') && !$('vBlock').classList.contains('hidden');
       var venues = vShown ? readVs().filter(function (v) { return v.name.trim(); }) : (!m && pre && pre.venues ? pre.venues.slice() : null);
       var copy = $('mCopy') && $('mCopy').value;
-      var p = { id: m ? m.id : '', seriesId: $('mSeries').value, year: $('mYear').value, name: $('mName').value, startDate: $('mStart').value, endDate: $('mEnd').value,
+      var p = { id: m ? m.id : '', seriesId: $('mSeries').value, year: $('mYear').value, name: !$('mNameBox').classList.contains('hidden') ? $('mName').value : m ? m.name : '', startDate: $('mStart').value, endDate: $('mEnd').value,
         venues: venues === null ? undefined : venues.map(function (v) {   // 2.17: contact numbers come with the usual venues
           var pv = pre && pre.venues ? pre.venues.filter(function (x) { return x.centerId === v.centerId && String(x.name).toLowerCase() === String(v.name).trim().toLowerCase(); })[0] : null;
           if (pv) { v.contact1 = pv.contact1; v.contact2 = pv.contact2; } return v;
