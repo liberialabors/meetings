@@ -68,6 +68,7 @@
       s.onerror = function () { no(new Error('The Excel tool could not load. Check your internet.')); }; document.head.appendChild(s);
     });
   }
+  L.downloadXlsx = function (n, h, r) { return downloadXlsx(n, h, r); };
   function downloadXlsx(name, head, rows) {
     return loadXlsx().then(function (X) {
       var ws = X.utils.aoa_to_sheet([head].concat(rows));
@@ -337,9 +338,22 @@
       meetingEditor(null, pre);
     }).catch(function (e) { toast(e.message, true); });
   }
+  /** 2.21: who takes part, in words: "all fields", "all fields except Gbarnga", or the names. */
+  function vaSummary(list) {
+    list = (list || []).map(String); if (!list.length) return '';
+    if (list.indexOf('ALL') >= 0) return 'all fields';
+    var ar = (L.geo().areas || []).filter(function (a) { return a.status !== 'off'; });
+    var kids = function (id) { return ar.filter(function (a) { return a.parentId === id; }); };
+    var leaves = function (id) { var k = kids(id); return k.length ? [].concat.apply([], k.map(function (x) { return leaves(x.id); })) : [id]; };
+    var on = [].concat.apply([], list.map(leaves)), all = ar.filter(function (a) { return !kids(a.id).length; }).map(function (a) { return a.id; });
+    var off = all.filter(function (x) { return on.indexOf(x) < 0; });
+    var nm = function (id) { return (ar.filter(function (a) { return a.id === id; })[0] || {}).name || ''; };
+    if (off.length && off.length <= 3 && off.length < on.length) return 'all fields except ' + off.map(nm).filter(Boolean).join(', ');
+    return list.map(nm).filter(Boolean).join(', ');
+  }
   function hostMessage(m) {
     var url = L.appUrl() + '#/meeting/' + m.id;
-    var who = (m.venueAreas || []).map(function (a) { return (L.areaById(a) || {}).name || ''; }).filter(Boolean);
+    var who = vaSummary(m.venueAreas) ? [vaSummary(m.venueAreas)] : [];
     var cs = (m.venues || []).map(function (v) { return v.name + (v.field ? ' (' + v.field + ')' : ''); }).filter(function (x, i, a) { return a.indexOf(x) === i; });
     return '*LivingSeed · ' + m.name + '*\n' + m.name + ' has been created' + (m.startDate ? ' for ' + m.startDate : '') + '.\n' +
       (who.length ? 'Taking part: ' + who.join(', ') + '.\nField leaders: open LivingSeed › Meetings › ' + m.name + ', add your center(s) with two contact numbers, then choose and confirm the team of each center.\n'
@@ -662,7 +676,7 @@
       view(pracBar(m.id) + '<div class="card"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><h2>' + esc(m.name) + '</h2><p class="sub">' +
         esc([m.startDate && (m.startDate + (m.endDate && m.endDate !== m.startDate ? ' to ' + m.endDate : '')), m.audience === 'women' ? 'Women only' : m.audience === 'men' ? 'Men only' : '', m.decisionsOn ? 'Decisions recorded' : ''].filter(Boolean).join(' · ')) + '</p></div><span class="pill ' + st[1] + '">' + st[0] + '</span></div>' +
         (m.outreach ? '<p class="sub" style="margin-top:6px">Outreach · ' + esc(m.outreach.category) + ' · ' + esc(m.outreach.area) + '</p>' + (m.outreach.description ? '<p style="margin-top:6px;font-size:14.5px">' + esc(m.outreach.description) + '</p>' : '') : '') +
-        (m.venueAreas && m.venueAreas.length ? '<p class="sub" style="margin-top:6px">Taking part (they add their centers): ' + esc(m.venueAreas.map(function (a) { return (L.geo().areas.filter(function (x) { return x.id === a; })[0] || {}).name || ''; }).filter(Boolean).join(', ')) + '</p>' : '') +
+        (vaSummary(m.venueAreas) ? '<p class="sub" style="margin-top:6px">Taking part (they add their centers): ' + esc(vaSummary(m.venueAreas)) + '</p>' : '') +
         '<p class="l">Centers</p>' + (m.venues.length ? '<div class="venues">' + m.venues.map(function (v) {
           var mine = m.myVenues.indexOf(v.id) >= 0 && m.myVenues.length < m.venues.length;
           var cts = [v.contact1, v.contact2].filter(Boolean), needD = v.canEdit && !cts.length && m.status !== 'closed';
@@ -772,17 +786,22 @@
     var vaAreas = (L.geo().areas || []).filter(function (a) { return a.status !== 'off'; }).sort(function (a, b) { return L.areaPath(a.id).localeCompare(L.areaPath(b.id)); });
     var kidsOf = function (id) { return vaAreas.filter(function (a) { return a.parentId === id; }); };
     var leavesOf = function (id) { var k = kidsOf(id); return k.length ? [].concat.apply([], k.map(function (x) { return leavesOf(x.id); })) : [id]; };
-    st.va = [].concat.apply([], st.va.map(function (a) { return vaAreas.some(function (x) { return x.id === a; }) ? leavesOf(a) : []; })).filter(function (x, i, l) { return l.indexOf(x) === i; });
+    var allLeaves = vaAreas.filter(function (a) { return !kidsOf(a.id).length; }).map(function (a) { return a.id; });
+    // 2.21: a new national meeting starts with every field ticked ("All", so fields added later join too)
+    var startAll = st.va.indexOf('ALL') >= 0 || (!m && !(pre && ((pre.venueAreas || []).length || (pre.venues || []).length)));   // (a usual setup with its own centers keeps them)
+    st.va = startAll ? allLeaves.slice() : [].concat.apply([], st.va.map(function (a) { return vaAreas.some(function (x) { return x.id === a; }) ? leavesOf(a) : []; })).filter(function (x, i, l) { return l.indexOf(x) === i; });
+    var vaIsAll = function () { return allLeaves.length > 0 && allLeaves.every(function (x) { return st.va.indexOf(x) >= 0; }); };
     function vaHTML() {
       if (!vaAreas.length) return '<p class="l" style="margin-top:18px">Centers</p><p class="sub">Set up regions, zones and fields (Structure) so they can add their own centers.</p>';
       return vaInner();
     }
     function vaInner() {
-      return '<p class="l" style="margin-top:18px">Who takes part</p><p class="help" style="margin-top:0">Tick a region to take in all its zones and fields, then untick any field you leave out. They see this meeting and add their own centers, with two contact numbers and a team.' + (m && m.venues.length ? ' ' + m.venues.length + ' center' + (m.venues.length === 1 ? '' : 's') + ' added so far (on the meeting page).' : '') + '</p>' +
+      return '<p class="l" style="margin-top:18px">Who takes part</p><p class="help" style="margin-top:0">Every field is ticked: untick any region, zone or field that is not taking part. Fields added to Structure later join too while All fields stays on. They see this meeting and add their own centers, with two contact numbers and a team.' + (m && m.venues.length ? ' ' + m.venues.length + ' center' + (m.venues.length === 1 ? '' : 's') + ' added so far (on the meeting page).' : '') + '</p>' +
         findBox('#mVa', 'Find a region, zone or field', vaAreas.length, 9) + '<div class="chips va-chips" id="mVa">' + vaChips() + '</div>';
     }
     function vaChips() {
-      return vaAreas.map(function (a) {
+      var nOn = allLeaves.filter(function (x) { return st.va.indexOf(x) >= 0; }).length;
+      return '<button type="button" class="ch va-all' + (vaIsAll() ? ' on' : nOn ? ' part' : '') + '" data-act="vaAll">All fields</button>' + vaAreas.map(function (a) {
         var lv = leavesOf(a.id), n = lv.filter(function (x) { return st.va.indexOf(x) >= 0; }).length;
         return '<button type="button" class="ch va-' + a.level + (n && n === lv.length ? ' on' : n ? ' part' : '') + '" data-act="vaT" data-id="' + esc(a.id) + '" title="' + esc(L.areaPath(a.id)) + '">' + esc(a.name) + ' <span class="sub" style="font-size:11px">' + a.level + '</span></button>';
       }).join('');
@@ -864,6 +883,7 @@
     S.sheetHandler = function (act, el) {
       if (act === 'mAud') { st.aud = el.dataset.v; st.audTouched = true; drawAud(); return true; }
       if (act === 'mNameEdit') { $('mNameBox').classList.remove('hidden'); $('mNameLine').classList.add('hidden'); if (!$('mName').value) $('mName').value = autoName(); $('mName').focus(); return true; }
+      if (act === 'vaAll') { st.va = vaIsAll() ? [] : allLeaves.slice(); $('mVa').innerHTML = vaChips(); return true; }
       if (act === 'vaT') {
         var lv2 = leavesOf(el.dataset.id), all = lv2.every(function (x) { return st.va.indexOf(x) >= 0; });
         if (all) st.va = st.va.filter(function (x) { return lv2.indexOf(x) < 0; }); else lv2.forEach(function (x) { if (st.va.indexOf(x) < 0) st.va.push(x); });
@@ -916,7 +936,7 @@
           if (pv) { v.contact1 = pv.contact1; v.contact2 = pv.contact2; } return v;
         }), decisionsOn: $('mDec').checked, audience: st.aud };
       if (!m && pre && pre.teamFromId) p.teamFromId = pre.teamFromId;
-      if (isNatEdit() && $('mVa') && !$('vaBlock').classList.contains('hidden')) p.venueAreas = st.va;
+      if (isNatEdit() && $('mVa') && !$('vaBlock').classList.contains('hidden')) p.venueAreas = vaIsAll() ? ['ALL'] : st.va;
       if (!vShown && !m && !st.va.length && !(venues && venues.length) && !confirm('No region, zone or field is ticked, so nobody can add centers yet. Save anyway?')) return;
       if (copy) p.copyFromId = copy; else p.questions = readQs();
       if (!copy || st.fieldsTouched) p.fieldState = st.fields;

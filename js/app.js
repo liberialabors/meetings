@@ -1,7 +1,7 @@
 /* LivingSeed Meetings — app (phase 1: single login, team, roles, centers) */
 (function () {
   'use strict';
-  var APP_VERSION = '2.20';
+  var APP_VERSION = '2.21';
   var CFG = window.LS_CONFIG || {};
   var API_URL = String(CFG.API_URL || '').trim();
   var SESSION_KEY = 'ls_session', LASTWAY_KEY = 'ls_lastWay';
@@ -328,11 +328,29 @@
   }
   var TITLES = { home: 'Home', team: 'Team', centers: 'Structure', roles: 'Roles and permissions', activity: 'Activity', account: 'Account' };
 
+  /** 2.21: the back arrow goes one step back, to the screen this one belongs under. */
+  function backOf(r) {
+    var parts = location.hash.replace(/^#\/?/, '').split('/'), id = parts[1] || '', prev = S.prevHash || '';
+    var inApp = prev && prev !== location.hash && /^#\/[a-z]/.test(prev);
+    switch (r) {
+      case 'types': case 'meeting': return '#/meetings';
+      case 'checkin': case 'zoom': case 'pending': return id ? '#/meeting/' + id : '#/meetings';
+      case 'import': return id ? '#/meeting/' + id : (inApp ? prev : '#/meetings');
+      case 'zoomall': return id ? '#/zoom/' + id : '#/meetings';
+      case 'center': return '#/centers';
+      case 'person': return inApp && /^#\/(people|duplicates|reports|checkin)/.test(prev) ? prev : '#/people';
+      case 'duplicates': case 'dectypes': return inApp ? prev : '#/home';
+      case 'outreachrep': return inApp ? prev : '#/reports';
+      case 'reports': return id && prev === '#/meeting/' + id ? prev : '#/home';
+      default: return '#/home';
+    }
+  }
   function route() {
     if (!S.boot) return;
     var r = (location.hash.replace(/^#\/?/, '') || 'home').split('/')[0];
     var items = navItems();
     if (!items.some(function (x) { return x.r === r; }) && window.LS.hiddenRoutes.indexOf(r) < 0) r = 'home';
+    if (S.curHash !== location.hash) { S.prevHash = S.curHash || ''; S.curHash = location.hash; }
     var me = S.boot.me;
     var bottomKeys = items.some(function (x) { return x.r === 'meetings'; }) ? ['home', 'meetings', 'people', 'team', 'account'] : ['home', 'team', 'centers', 'account'];
     var bottom = items.filter(function (x) { return bottomKeys.indexOf(x.r) >= 0; }).slice(0, 5);
@@ -342,7 +360,7 @@
       (me.outreach && me.outreachUrl ? '<a href="' + esc(me.outreachUrl) + '">' + I.outreach + 'Outreach Tracker</a>' : '') +
       '<div class="foot">App ' + APP_VERSION + ' · Server ' + esc(S.boot.version) + '</div></aside>' +
       '<div class="main"><header class="top"><div class="row">' +
-      (r === 'home' ? '<img class="logo" src="img/logo.webp" alt="">' : '<a class="back" href="#/home" aria-label="Home">' + I.back + '</a>') +
+      (r === 'home' ? '<img class="logo" src="img/logo.webp" alt="">' : '<a class="back" href="' + esc(backOf(r)) + '" aria-label="Back">' + I.back + '</a>') +
       '<div class="ttl"><h1 id="topTitle">' + esc(r === 'home' ? S.boot.orgName : (TITLES[r] || '')) + '</h1><p id="topSub">' + esc(me.roleName) + (me.national ? '' : ' · ' + esc(myPlace())) + '</p></div>' +
       '<a class="chip-me" href="#/account">' + esc(me.name) + '</a></div></header>' +
       '<div class="wrap" id="view"><div class="hint"><span class="spin dark"></span> Loading…</div></div></div></div>' +
@@ -732,6 +750,7 @@
     Promise.all([loadAll(['centers']), api('areasList').then(function (a) { S.cache.areas = a; })]).then(renderCenters).catch(failView);
   }
   function refreshGeo() { S.quietCall = true; return api('bootstrap').then(function (b) { S.boot.geo = b.geo; S.boot.centerNames = b.centerNames; }); }
+  var ST = {};   // 2.21: Structure view state (view, search, folds, sort)
   function renderCenters() {
     var cs = S.cache.centers, can = S.boot.can.manageCenters, me = S.boot.me;
     var areas = (S.cache.areas || []).filter(function (a) { return can || a.status === 'active'; });
@@ -750,19 +769,96 @@
     };
     var chip = function (c) { return '<a class="ch' + (c.status !== 'active' ? ' off' : '') + '" href="#/center/' + esc(c.id) + '">' + esc(c.name) + (c.joint ? ' <span class="pill b" style="padding:1px 6px">joint</span>' : '') + '</a>'; };   // 2.20: a center's page and history
     var regions = kids('', 'region').filter(visible);
-    var tree = regions.map(function (r) {
-      return '<div class="tr-region">' + head(r, 'zone') + kids(r.id, 'zone').filter(visible).map(function (z) {
-        return '<div class="tr-zone">' + head(z, 'field') + kids(z.id, 'field').filter(visible).map(function (f) {
-          var fc = centersOf(f.id);
-          return '<div class="tr-field">' + head(f) + '<div class="chips" style="margin:6px 0 2px 4px">' + (fc.length ? fc.map(chip).join('') : '<span class="sub">No centers yet: the field adds them for its meetings</span>') + '</div></div>';
-        }).join('') + '</div>';
-      }).join('') + '</div>';
-    }).join('');
     var loose = cs.filter(function (c) { return !(c.fields || []).length; });
     var nF = areas.filter(function (a) { return a.level === 'field' && a.status === 'active'; }).length;
+    // 2.21: three views of the same structure, the choice remembered on this device
+    var mode = ST.mode || sget('ls_structview') || (window.innerWidth >= 900 ? 'chart' : 'list');
+    ST.mode = mode;
+    var q = String(ST.q || '').toLowerCase().trim();
+    var hit = function (t) { return !!q && String(t || '').toLowerCase().indexOf(q) >= 0; };
+    var fieldHit = function (f) { return hit(f.name) || centersOf(f.id).some(function (c) { return hit(c.name); }) || f.leaders.some(function (l) { return hit(l.name); }); };
+    var branchHit = function (a) {
+      if (!q) return true;
+      if (hit(a.name) || a.leaders.some(function (l) { return hit(l.name); })) return true;
+      if (a.level === 'field') return fieldHit(a);
+      return kids(a.id, a.level === 'region' ? 'zone' : 'field').filter(visible).some(branchHit);
+    };
+    var mark = function (t) { return hit(t) ? '<mark>' + esc(t) + '</mark>' : esc(t); };
+    var leadTxt = function (a) { return a.leaders.map(function (l) { return l.name; }).join(', '); };
+    var countTxt = function (a) { return a.centers + ' center' + (a.centers === 1 ? '' : 's') + (a.level === 'field' && a.team ? ' · ' + a.team + ' ' + (a.team === 1 ? 'person' : 'people') : ''); };
+    var body = '';
+    if (mode === 'list') {
+      var folded = ST.folded = ST.folded || {};
+      var fold = function (a) { return q ? '' : '<button class="tr-fold' + (folded[a.id] ? '' : ' open') + '" data-act="stFold" data-id="' + esc(a.id) + '" aria-label="Open or close">' + I.back + '</button>'; };
+      var headL = function (a, addLevel, foldable) {
+        return '<div class="tr-h">' + (foldable ? fold(a) : '') + '<span class="tr-lv">' + AREA_WORD[a.level] + '</span><button class="tr-name' + (a.status !== 'active' ? ' off' : '') + '" data-act="openArea" data-id="' + esc(a.id) + '">' + mark(a.name) + '</button>' +
+          '<span class="sub tr-meta">' + countTxt(a) + (a.leaders.length ? ' · ' + esc(leadTxt(a)) : '') + '</span>' +
+          (can && addLevel && a.status === 'active' ? '<button class="btn ghost mini" data-act="addArea" data-level="' + addLevel + '" data-parent="' + esc(a.id) + '">' + I.plus + AREA_WORD[addLevel] + '</button>' : '') + '</div>';
+      };
+      var chipL = function (c) { return '<a class="ch' + (c.status !== 'active' ? ' off' : '') + (hit(c.name) ? ' on' : '') + '" href="#/center/' + esc(c.id) + '">' + esc(c.name) + (c.joint ? ' <span class="pill b" style="padding:1px 6px">joint</span>' : '') + '</a>'; };
+      var shut = function (a) { return !q && folded[a.id]; };
+      body = '<div class="st-acts"><button class="linkbtn" data-act="stOpenAll">Open all</button><button class="linkbtn" data-act="stCloseAll">Close all</button></div>' +
+        '<div class="card tree">' + (regions.filter(branchHit).map(function (r) {
+          return '<div class="tr-region">' + headL(r, 'zone', true) + (shut(r) ? '' : kids(r.id, 'zone').filter(visible).filter(branchHit).map(function (z) {
+            return '<div class="tr-zone">' + headL(z, 'field', true) + (shut(z) ? '' : kids(z.id, 'field').filter(visible).filter(branchHit).map(function (f) {
+              var fc = centersOf(f.id);
+              return '<div class="tr-field">' + headL(f) + '<div class="chips" style="margin:6px 0 2px 4px">' + (fc.length ? fc.map(chipL).join('') : '<span class="sub">No centers yet: the field adds them for its meetings</span>') + '</div></div>';
+            }).join('')) + '</div>';
+          }).join('')) + '</div>';
+        }).join('') || '<p class="sub">Nothing matches “' + esc(ST.q) + '”.</p>') + '</div>';
+    } else if (mode === 'chart') {
+      var box = function (a) {
+        var on = q && branchHit(a) && (hit(a.name) || (a.level === 'field' && fieldHit(a)));
+        var fc = a.level === 'field' ? centersOf(a.id) : [];
+        return '<button class="oc-box oc-' + a.level + (a.status !== 'active' ? ' off' : '') + (on ? ' hit' : '') + '" data-act="openArea" data-id="' + esc(a.id) + '"><span class="oc-lv">' + AREA_WORD[a.level] + '</span><b>' + esc(a.name) + '</b>' +
+          '<span class="oc-n">' + countTxt(a) + '</span>' + (a.leaders.length ? '<span class="oc-l">' + esc(leadTxt(a)) + '</span>' : '<span class="oc-l none">No leader yet</span>') +
+          (fc.length ? '<span class="oc-c">' + fc.slice(0, 4).map(function (c) { return esc(c.name); }).join(' · ') + (fc.length > 4 ? ' +' + (fc.length - 4) : '') + '</span>' : '') + '</button>';
+      };
+      var node = function (a) {
+        var ks = a.level === 'field' ? [] : kids(a.id, a.level === 'region' ? 'zone' : 'field').filter(visible);
+        return '<li>' + box(a) + (ks.length ? '<ul>' + ks.map(node).join('') + '</ul>' : '') + '</li>';
+      };
+      body = '<div class="st-acts"><button class="linkbtn" data-act="stFit">' + (ST.fit ? 'Actual size' : 'Fit to screen') + '</button><span class="sub" style="font-size:12.5px">Tap a box to open it.</span></div>' +
+        '<div class="card oc-wrap' + (ST.fit ? ' fit' : '') + '" id="ocWrap"><div class="oc" id="ocTree"><ul><li><div class="oc-box oc-root"><span class="oc-lv">LivingSeed</span><b>National</b><span class="oc-n">' + regions.length + ' region' + (regions.length === 1 ? '' : 's') + ' · ' + nF + ' field' + (nF === 1 ? '' : 's') + '</span></div>' +
+        (regions.length ? '<ul>' + regions.map(node).join('') + '</ul>' : '') + '</li></ul></div></div>';
+    } else {
+      var rows = [];
+      regions.forEach(function (r) {
+        var zs = kids(r.id, 'zone').filter(visible);
+        if (!zs.length) rows.push({ region: r, zone: null, field: null });
+        zs.forEach(function (z) {
+          var fs = kids(z.id, 'field').filter(visible);
+          if (!fs.length) rows.push({ region: r, zone: z, field: null });
+          fs.forEach(function (f) { rows.push({ region: r, zone: z, field: f }); });
+        });
+      });
+      rows.forEach(function (x) {
+        var f = x.field, fc = f ? centersOf(f.id) : [];
+        x.cells = [x.region.name, x.zone ? x.zone.name : '—', f ? f.name : '—', fc.map(function (c) { return c.name; }).join(', '), f ? leadTxt(f) : '', f ? (f.team || 0) : ''];
+        x.n = fc.length;
+      });
+      if (q) rows = rows.filter(function (x) { return x.cells.some(function (c) { return hit(c); }) || [x.region, x.zone].some(function (a) { return a && a.leaders.some(function (l) { return hit(l.name); }); }); });
+      var sk = ST.sort || 0, dir = ST.dir || 1;
+      rows.sort(function (a, b) { var A = sk === 3 ? a.n : a.cells[sk], B = sk === 3 ? b.n : b.cells[sk]; return (typeof A === 'number' && typeof B === 'number' ? A - B : String(A).localeCompare(String(B))) * dir; });
+      ST.rows = rows;
+      var heads = ['Region', 'Zone', 'Field', 'Centers', 'Field leaders', 'People'];
+      body = '<div class="st-acts"><span class="sub" style="font-size:12.5px;flex:1">' + rows.length + ' row' + (rows.length === 1 ? '' : 's') + ' · tap a heading to sort</span><button class="btn soft mini" data-act="stExcel">' + I.download + 'Excel</button></div>' +
+        '<div class="card" style="padding:4px 0"><div class="tw"><table class="rt st-table"><tr>' + heads.map(function (h, i) { return '<th class="' + (i === 5 ? 'n ' : '') + 'sortable"><button data-act="stSort" data-i="' + i + '">' + h + (sk === i ? (dir > 0 ? ' ▲' : ' ▼') : '') + '</button></th>'; }).join('') + '</tr>' +
+        rows.map(function (x) {
+          var f = x.field, fc = f ? centersOf(f.id) : [];
+          var gap = f && (!fc.length || !f.leaders.length);
+          return '<tr' + (gap ? ' class="gap"' : '') + '><td>' + mark(x.cells[0]) + '</td><td>' + (x.zone ? '<button class="linkbtn" data-act="openArea" data-id="' + esc(x.zone.id) + '">' + mark(x.zone.name) + '</button>' : '—') + '</td>' +
+            '<td>' + (f ? '<button class="linkbtn" data-act="openArea" data-id="' + esc(f.id) + '">' + mark(f.name) + '</button>' : '<span class="sub">no fields</span>') + '</td>' +
+            '<td>' + (fc.length ? fc.map(function (c) { return '<a href="#/center/' + esc(c.id) + '">' + mark(c.name) + '</a>'; }).join(', ') : (f ? '<span class="sub">none yet</span>' : '')) + '</td>' +
+            '<td>' + (f ? (f.leaders.length ? mark(x.cells[4]) : '<span class="pill a">No leader</span>') : '') + '</td><td class="n">' + esc(x.cells[5]) + '</td></tr>';
+        }).join('') + '</table></div></div>';
+    }
+    var hasTree = regions.length > 0;
     setView('<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1"><h2>Structure</h2><p class="sub">' + regions.length + ' region' + (regions.length === 1 ? '' : 's') + ' · ' + nF + ' field' + (nF === 1 ? '' : 's') + ' · ' + cs.filter(function (c) { return c.status === 'active'; }).length + ' centers</p></div>' +
       (can ? '<button class="btn" data-act="addArea" data-level="region">' + I.plus + 'Region</button>' : '') + '</div>' +
-      (regions.length ? '<div class="card tree" style="margin-top:12px">' + tree + '</div><p class="help">Each field adds its own centers when it takes part in a meeting (a Women\'s Center, a Men\'s Center…). Tap a center to see every meeting held there.</p>'
+      (hasTree ? '<div class="st-bar"><div class="chips st-views">' + [['list', 'List'], ['chart', 'Chart'], ['table', 'Table']].map(function (v) { return '<button class="ch' + (mode === v[0] ? ' on' : '') + '" data-act="stView" data-v="' + v[0] + '">' + v[1] + '</button>'; }).join('') + '</div>' +
+        '<div class="findbox st-find"><span class="sic">' + I.search + '</span><input type="search" id="stQ" value="' + esc(ST.q || '') + '" placeholder="Find a region, zone, field or center" aria-label="Find a region, zone, field or center"></div></div>' + body +
+        '<p class="help">Each field adds its own centers when it takes part in a meeting (a Women\'s Center, a Men\'s Center…). Tap a center to see every meeting held there.</p>'
         : (can ? '<div class="card" style="margin-top:12px"><b>Start here</b><p class="sub" style="margin-top:4px">Add your regions, then their zones and fields. Then add the leaders and registrars of each field in Team. Fields add their own centers for their meetings.</p></div>' : '')) +
       (loose.length ? '<div class="group-h">' + (regions.length ? 'Not placed in a field yet' : 'Centers') + '</div><div class="list">' + loose.map(function (c) {
         return '<button class="item' + (c.status !== 'active' ? ' off' : '') + '" data-act="openCenter" data-id="' + esc(c.id) + '"><div class="av">' + I.centers.replace('<svg', '<svg width="22" height="22"') + '</div>' +
@@ -770,6 +866,17 @@
           (c.status !== 'active' ? '<span class="pill r">Switched off</span>' : '') + '</button>';
       }).join('') + '</div>' : '') +
       (!cs.length && !regions.length && !can ? '<div class="hint">Nothing here yet.</div>' : ''));
+    var inp = $('stQ');
+    if (inp) {
+      if (ST.focus) { inp.focus(); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {} ST.focus = false; }
+      var tq; inp.addEventListener('input', function () { clearTimeout(tq); var v = this.value; tq = setTimeout(function () { ST.q = v; ST.focus = true; renderCenters(); }, 200); });
+    }
+    if (mode === 'chart') {
+      var w = $('ocWrap'), t = $('ocTree');
+      if (w && t && ST.fit) { var sc = Math.min(1, (w.clientWidth - 16) / t.scrollWidth); t.style.transform = 'scale(' + sc + ')'; t.style.transformOrigin = '0 0'; w.style.height = Math.ceil(t.scrollHeight * sc + 24) + 'px'; }
+      var first = document.querySelector('.oc-box.hit'); if (first && first.scrollIntoView && q) first.scrollIntoView({ block: 'nearest', inline: 'center' });
+      else if (w && !ST.fit && w.scrollWidth > w.clientWidth) w.scrollLeft = (w.scrollWidth - w.clientWidth) / 2;   // start at National, in the middle
+    }
   }
   function openArea(id, level, parentId) {
     var a = id ? (S.cache.areas || []).filter(function (x) { return x.id === id; })[0] : null;
@@ -916,6 +1023,16 @@
       case 'addCenter': return openCenter(null);
       case 'addArea': return openArea(null, el.dataset.level, el.dataset.parent || '');
       case 'openArea': return openArea(el.dataset.id);
+      case 'stView': ST.mode = el.dataset.v; sset('ls_structview', ST.mode); return renderCenters();
+      case 'stFold': ST.folded = ST.folded || {}; ST.folded[el.dataset.id] = !ST.folded[el.dataset.id]; return renderCenters();
+      case 'stOpenAll': ST.folded = {}; return renderCenters();
+      case 'stCloseAll': ST.folded = {}; (S.cache.areas || []).forEach(function (a) { if (a.level !== 'field') ST.folded[a.id] = true; }); return renderCenters();
+      case 'stFit': ST.fit = !ST.fit; return renderCenters();
+      case 'stSort': { var si = Number(el.dataset.i); ST.dir = ST.sort === si ? -(ST.dir || 1) : 1; ST.sort = si; return renderCenters(); }
+      case 'stExcel':
+        if (!window.LS.downloadXlsx) return toast('Excel is not available here.', true);
+        return window.LS.downloadXlsx('Structure', ['Region', 'Zone', 'Field', 'Centers', 'Number of centers', 'Field leaders', 'People on the field team'],
+          (ST.rows || []).map(function (x) { return [x.cells[0], x.cells[1], x.cells[2], x.cells[3], x.n, x.cells[4], x.cells[5]]; })).catch(function (e) { toast(e.message, true); });
       case 'areaStatus': {
         var ar = (S.cache.areas || []).filter(function (x) { return x.id === el.dataset.id; })[0];
         busy(el, true, 'Working…');
