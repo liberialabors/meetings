@@ -15,8 +15,8 @@
     if (b.can.reports) out.push({ r: 'reports', l: 'Reports', i: I.chart });
     return out;
   };
-  L.hiddenRoutes = ['meeting', 'checkin', 'person', 'import', 'duplicates', 'dectypes', 'pending', 'zoom', 'zoomall'];
-  L.titles.zoom = 'Zoom links'; L.titles.zoomall = 'All links';
+  L.hiddenRoutes = ['meeting', 'checkin', 'person', 'import', 'duplicates', 'dectypes', 'pending', 'zoom', 'zoomall', 'types'];
+  L.titles.zoom = 'Zoom links'; L.titles.zoomall = 'All links'; L.titles.types = 'Meeting types';
   ['meetings', 'meeting', 'checkin', 'people', 'person', 'reports', 'import', 'duplicates', 'dectypes'].forEach(function (k) {
     L.titles[k] = { meetings: 'Meetings', meeting: 'Meeting', checkin: 'Registration desk', people: 'People', person: 'Person', reports: 'Reports',
       import: 'Import an old meeting', duplicates: 'Possible duplicates', dectypes: 'Decision types' }[k];
@@ -33,7 +33,7 @@
     return t;
   };
   var A = L.actions;
-  [['SERIES_ADD', 'Added a series'], ['SERIES_EDIT', 'Changed a series'], ['MEETING_ADD', 'Created a meeting'], ['MEETING_EDIT', 'Changed a meeting'],
+  [['SERIES_ADD', 'Added a meeting type'], ['SERIES_EDIT', 'Changed a meeting type'], ['VENUE_EDIT', 'Filled in venue details'], ['MEETING_ADD', 'Created a meeting'], ['MEETING_EDIT', 'Changed a meeting'],
     ['MEETING_OPEN', 'Opened a meeting'], ['MEETING_CLOSED', 'Closed a meeting'], ['MEETING_DRAFT', 'Set a meeting back to draft'], ['PERSON_ADD', 'Added a new person'],
     ['PERSON_EDIT', 'Changed a person'], ['REG_ADD', 'Registered'], ['REG_EDIT', 'Changed a registration'], ['REG_UNDO', 'Undid a registration'],
     ['DECTYPE_ADD', 'Added a decision type'], ['DECTYPE_EDIT', 'Changed a decision type'], ['DUP_FLAG', 'Flagged a duplicate'], ['DUP_DIFFERENT', 'Marked as different people'],
@@ -233,9 +233,10 @@
       var real = ms.filter(function (m) { return !m.practice; }), prOpen = ms.filter(function (m) { return m.practice && m.status === 'open'; })[0];
       view('<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1"><h2>Meetings</h2><p class="sub">' + real.length + ' meeting' + (real.length === 1 ? '' : 's') + '</p></div>' +
         (has('reg.import') ? '<a class="btn ghost" href="#/import">' + I.upload + 'Import</a>' : '') +
-        (has('meetings.edit') ? '<button class="btn" data-act="newMeeting">' + I.plus + 'New meeting</button>' : '') + '</div>' +
-        pracCard(ms, prOpen) +
-        '<div class="list">' + (real.length ? real.map(function (m) {
+        (canCreateAny() ? '<button class="btn" data-act="newMeeting">' + I.plus + 'New meeting</button>' : '') + '</div>' +
+        pracCard(ms, prOpen) + comingUpHTML(ms) +
+        findBox('#mList', 'Find a meeting', real.length) +
+        '<div class="list" id="mList">' + (real.length ? real.map(function (m) {
           var st = STATUS[m.status] || ['', ''];
           return '<a class="item" style="text-decoration:none;color:inherit" href="#/meeting/' + esc(m.id) + '"><div class="av">' + I.meetings.replace('<svg', '<svg width="22" height="22"') + '</div><div class="t"><div class="n">' + esc(m.short) + '</div>' +
             '<div class="m">' + esc([m.startDate, (m.venues && m.venues.length ? m.venues : m.centers.map(centerName)).join(', ')].filter(Boolean).join(' · ')) + '</div></div>' +
@@ -244,6 +245,190 @@
         (S.boot.practiceCan && !ms.some(function (m) { return m.practice; }) ? '<div class="prac-link"><button class="linkbtn" data-act="pracInfo">Practice meeting (for training)</button></div>' : ''));
     });
   };
+
+  /* 2.17: a search box over a long list (meetings, meeting types, coming up, zones and fields, registrars) */
+  function findBox(target, ph, n, min) {
+    if (n < (min || 7)) return '';
+    return '<div class="findbox"><span class="sic">' + I.search + '</span><input type="search" data-t="' + esc(target) + '" placeholder="' + esc(ph) + '" aria-label="' + esc(ph) + '"></div>';
+  }
+  document.addEventListener('input', function (e) {
+    var inp = e.target; if (!inp.closest || !inp.closest('.findbox')) return;
+    var box = document.querySelector(inp.dataset.t); if (!box) return;
+    var q = inp.value.toLowerCase().replace(/\s+/g, ' ').trim(), shown = 0;
+    box.classList.toggle('searching', !!q);
+    Array.prototype.forEach.call(box.querySelectorAll('.item, .cu-row, .ch, .ra-row'), function (el) {
+      var hit = !q || el.textContent.toLowerCase().indexOf(q) >= 0 || (el.classList.contains('ch') && el.classList.contains('on'));
+      el.style.display = hit ? '' : 'none'; if (hit) shown++;
+    });
+    var nm = box.querySelector('.find-none');
+    if (!shown && !nm) { nm = document.createElement('p'); nm.className = 'sub find-none'; nm.style.padding = '10px 4px'; box.appendChild(nm); }
+    if (nm) { nm.textContent = shown ? '' : 'Nothing matches “' + inp.value + '”.'; nm.style.display = shown ? 'none' : ''; }
+  });
+
+  /* ================= 2.17: meeting types · coming up ================= */
+  var FREQ_L = { yearly: 'Once a year', few: 'A few times a year', monthly: 'Monthly', asneeded: 'As needed' };
+  var WEEKS = [['1', '1st'], ['2', '2nd'], ['3', '3rd'], ['4', '4th'], ['L', 'Last']];
+  var WDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function isNatEdit() { return !!(S.boot.me.national && has('meetings.edit')); }
+  function canCreateAny() { return has('meetings.edit') || (S.boot.createTypes || []).length > 0; }
+  function dayLabel(d) { var m = String(d || '').split('-'); if (m.length !== 2) return ''; var w = WEEKS.filter(function (x) { return x[0] === m[0]; })[0]; return w ? (w[1] === 'Last' ? 'last' : w[1]) + ' ' + WDAYS[Number(m[1])] : ''; }
+  function ymd(dt) { return dt.getUTCFullYear() + '-' + ('0' + (dt.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + dt.getUTCDate()).slice(-2); }
+  /** The date of e.g. the 1st Saturday (week '1', weekday 6) of a month (month 0-11). */
+  function nthDay(y, mo, d) {
+    var p = String(d || '').split('-'), wk = p[0], wd = Number(p[1]);
+    if (wk === 'L') { var last = new Date(Date.UTC(y, mo + 1, 0)); while (last.getUTCDay() !== wd) last.setUTCDate(last.getUTCDate() - 1); return last; }
+    var x = new Date(Date.UTC(y, mo, 1)); while (x.getUTCDay() !== wd) x.setUTCDate(x.getUTCDate() + 1);
+    x.setUTCDate(x.getUTCDate() + 7 * (Number(wk) - 1)); return x;
+  }
+  /** What comes next for a type: {due, name, year, startDate, label}. */
+  function nextOf(t, ms) {
+    var mine = ms.filter(function (m) { return m.seriesId === t.id && !m.demo && !m.practice; })
+      .sort(function (a, b) { return (b.startDate || b.year || '').localeCompare(a.startDate || a.year || ''); });
+    var last = mine[0], today = todayStr();
+    if (t.freq === 'yearly') {
+      var maxY = mine.reduce(function (a, m) { return Math.max(a, Number(m.year) || Number(String(m.startDate).slice(0, 4)) || 0); }, 0);
+      var y = maxY ? maxY + 1 : Number(today.slice(0, 4));
+      var mo = last && last.startDate ? Number(last.startDate.slice(5, 7)) - 1 : -1;
+      var sd = mo >= 0 ? y + '-' + last.startDate.slice(5) : '';
+      return { due: true, name: t.name + ' ' + y, year: String(y), startDate: sd, label: 'Once a year' + (mo >= 0 ? ' · usually ' + MONTHS[mo] : '') };
+    }
+    if (t.freq === 'monthly') {
+      var base = last && last.startDate ? new Date(Date.UTC(+last.startDate.slice(0, 4), +last.startDate.slice(5, 7), 1)) : new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7) - 1, 1));
+      var dt = t.day ? nthDay(base.getUTCFullYear(), base.getUTCMonth(), t.day) : base;
+      if (!last && ymd(dt) < today) { base.setUTCMonth(base.getUTCMonth() + 1); dt = t.day ? nthDay(base.getUTCFullYear(), base.getUTCMonth(), t.day) : base; }
+      var ds = ymd(dt);
+      return { due: true, name: t.name + ' · ' + MONTHS[dt.getUTCMonth()] + ' ' + dt.getUTCFullYear(), year: ds.slice(0, 4), startDate: t.day ? ds : '',
+        label: 'Monthly' + (t.day ? ' · ' + dayLabel(t.day) + ' · ' + WDAYS[dt.getUTCDay()].slice(0, 3) + ' ' + dt.getUTCDate() + ' ' + MONTHS[dt.getUTCMonth()] : '') };
+    }
+    return { due: false, name: '', year: today.slice(0, 4), startDate: '', label: FREQ_L[t.freq] || '' };
+  }
+  function addDays(d, n) { if (!d || !n) return d; var x = new Date(d + 'T00:00:00Z'); if (isNaN(x)) return d; x.setUTCDate(x.getUTCDate() + n); return ymd(x); }
+  function comingUpHTML(ms) {
+    if (!canCreateAny() || !M.series) return '';
+    var types = M.series.filter(function (t) { return t.canCreate && t.status !== 'off'; });
+    if (!types.length) return '';
+    var due = [], when = [];
+    types.forEach(function (t) {
+      var n = nextOf(t, ms);
+      if (n.due) due.push([t, n]); else when.push([t, n]);
+    });
+    var row = function (x) {
+      var t = x[0], n = x[1];
+      return '<div class="cu-row"><span class="cu-ic">' + I.meetings + '</span><div class="cu-t"><b>' + esc(n.name || t.name) + '</b><span>' + esc(n.label) + '</span></div>' +
+        '<button class="btn soft mini" data-act="typeCreate" data-id="' + esc(t.id) + '">Create</button></div>';
+    };
+    return '<div class="card cu-card" id="cuCard" style="margin-top:12px">' + findBox('#cuCard', 'Find in coming up', due.length + when.length) +
+      (due.length ? '<div class="rhead"><b>Coming up</b>' + (isNatEdit() ? '<a class="linkbtn" href="#/types">Meeting types</a>' : '') + '</div>' + due.map(row).join('') : '') +
+      (when.length ? '<div class="rhead" style="margin-top:' + (due.length ? 12 : 0) + 'px"><b>Create when needed</b>' + (!due.length && isNatEdit() ? '<a class="linkbtn" href="#/types">Meeting types</a>' : '') + '</div>' + when.map(row).join('') : '') + '</div>';
+  }
+  function typeCreate(id) {
+    return Promise.all([loadBasics(), M.meetings ? null : api('meetingsList').then(function (r) { M.meetings = r; })]).then(function () {
+      var t = (M.series || []).filter(function (x) { return x.id === id; })[0]; if (!t) return;
+      var n = nextOf(t, M.meetings || []), u = t.usual || null;
+      var pre = { seriesId: t.id, typeName: t.name, year: n.year, name: n.name || '', startDate: n.startDate, endDate: n.startDate && u ? addDays(n.startDate, u.days) : n.startDate,
+        venues: u ? u.venues.map(function (v) { return { name: v.name, centerId: v.centerId, location: v.location, contact1: v.contact1, contact2: v.contact2 }; }) : null,
+        decisionsOn: u ? u.decisionsOn : false, copyFromId: u ? u.meetingId : '', copyName: u ? u.name : '', teamFromId: u ? u.meetingId : '', zoom: u ? u.zoom : null };
+      meetingEditor(null, pre);
+    }).catch(function (e) { toast(e.message, true); });
+  }
+  function hostMessage(m) {
+    var url = L.appUrl() + '#/meeting/' + m.id;
+    return '*LivingSeed · ' + m.name + '*\n' + m.name + ' has been created' + (m.startDate ? ' for ' + m.startDate : '') + '.\n' +
+      'Center leaders of ' + (m.venues || []).map(function (v) { return v.center || v.name; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join(', ') + ':\n' +
+      'Open LivingSeed › Meetings › ' + m.name + ', fill in your venue details and two contact numbers, then confirm your team.\n' + url;
+  }
+  function hostShare(m) {
+    var msg = hostMessage(m);
+    L.openSheet('Tell the host centers', '<p class="sub" style="margin-top:12px">Their leaders also see a notice on their Home screen. Send this to their WhatsApp group too:</p>' +
+      '<textarea id="hsMsg" rows="8" style="margin-top:10px;font-size:14px">' + esc(msg) + '</textarea>' +
+      '<div class="share-row"><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=' + esc(encodeURIComponent(msg)) + '">WhatsApp</a><button class="btn soft" data-act="zoomCopy" data-v="' + esc(msg) + '" data-t="Message copied">Copy</button></div>',
+      '<button class="btn soft" data-act="closeSheet">Done</button>');
+  }
+  function venueSheet(m, v) {
+    L.openSheet(v.name, '<p class="sub" style="margin-top:12px">' + esc(m.name) + ' · run by ' + esc(v.center || centerName(v.centerId)) + '</p>' +
+      '<label class="l" for="vdName">Venue name</label><input id="vdName" value="' + esc(v.name) + '">' +
+      '<label class="l" for="vdLoc">Place or address</label><input id="vdLoc" value="' + esc(v.location || '') + '" placeholder="e.g. Sinkor, 12th Street">' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap"><div style="flex:1;min-width:150px"><label class="l" for="vdC1">Contact number 1</label><input id="vdC1" inputmode="tel" value="' + esc(v.contact1 || '') + '" placeholder="0777 123 456"></div>' +
+      '<div style="flex:1;min-width:150px"><label class="l" for="vdC2">Contact number 2</label><input id="vdC2" inputmode="tel" value="' + esc(v.contact2 || '') + '" placeholder="0886 123 456"></div></div>' +
+      '<p class="help">These show on the meeting page, in the venue\'s Zoom message and on the self-registration page.</p>',
+      '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="vdSave">Save</button>');
+    $('vdSave').onclick = function () {
+      var btn = this; busy(btn, true);
+      api('venueDetailsSave', v.id, { name: $('vdName').value, location: $('vdLoc').value, contact1: $('vdC1').value, contact2: $('vdC2').value }).then(function () {
+        L.closeSheet(); toast('Venue details saved');
+        S.boot.venueTodo = (S.boot.venueTodo || []).map(function (t) { if (t.venueId === v.id) t.need = t.need.filter(function (n) { return n !== 'details'; }); return t; });
+        L.route();
+      }).catch(function (e) { busy(btn, false); toast(e.message, true); });
+    };
+  }
+  L.views.types = function () {
+    if (!isNatEdit()) return view('<div class="hint">Only national can change meeting types.</div>');
+    loading('Loading meeting types…');
+    M.series = null;
+    Promise.all([loadBasics(), api('meetingsList').then(function (r) { M.meetings = r; })]).then(function () {
+      var ts = M.series.slice().sort(function (a, b) { return (a.status === 'off') - (b.status === 'off') || a.name.localeCompare(b.name); });
+      view('<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="flex:1"><h2>Meeting types</h2><p class="sub">How often each meets, its usual setup, and who may create it.</p></div>' +
+        '<button class="btn" data-act="typeEdit" data-id="">' + I.plus + 'New type</button></div>' +
+        (LS_TYPES.filter(function (x) { return !typeByName(x[0]); }).length ? '<div class="card" style="margin-top:12px"><b>Add the LivingSeed meetings</b><p class="sub" style="margin-top:4px">' +
+          esc(LS_TYPES.filter(function (x) { return !typeByName(x[0]); }).map(function (x) { return x[0]; }).join(', ')) + '. They start as “As needed”; set each one\'s “How often” after.</p>' +
+          '<button class="btn soft" style="margin-top:10px" data-act="typesSeed">' + I.plus + 'Add them</button></div>' : '') +
+        findBox('#tList', 'Find a meeting type', ts.length) +
+        '<div class="list" id="tList">' + ts.map(function (t) {
+          var n = (M.meetings || []).filter(function (m) { return m.seriesId === t.id && !m.demo && !m.practice; }).length;
+          return '<button class="item' + (t.status === 'off' ? ' off' : '') + '" data-act="typeEdit" data-id="' + esc(t.id) + '"><div class="t"><div class="n">' + esc(t.name) + '</div><div class="m">' +
+            esc([FREQ_L[t.freq] + (t.freq === 'monthly' && t.day ? ' · ' + dayLabel(t.day) : ''), n + ' meeting' + (n === 1 ? '' : 's'), t.usual ? 'usual setup: ' + t.usual.name : 'no usual setup yet', t.delegates.length ? t.delegates.length + ' zone/field' + (t.delegates.length === 1 ? '' : 's') + ' may create it' : ''].filter(Boolean).join(' · ')) + '</div></div>' +
+            (t.status === 'off' ? '<span class="pill">Hidden</span>' : '') + '</button>';
+        }).join('') + '</div>');
+    }).catch(L.failView);
+  };
+  var LS_TYPES = [['Ministers Leadership Retreat (MLR)', 'MLR', ['MLR']], ['SAYCO', 'SAYCO', ['SAYCO']], ['Christian Ladies Retreat (CLR)', 'CLR', ['CLR']], ['Vision Retreat', 'Vision Retreat'],
+    ['Disciplers & Workers Retreat', 'D&W Retreat'], ['National Discipleship Forum', 'NDF'], ['National Disciples Prayer Retreat', 'NDPR'], ['Men Summit', 'Men Summit'], ['Teachers Summit', 'Teachers Summit'], ['Educational Conference', 'Edu. Conference']];
+  function typeByName(n) {
+    var x = LS_TYPES.filter(function (t) { return t[0] === n; })[0], names = [n.toLowerCase()].concat(((x && x[2]) || []).map(function (a) { return a.toLowerCase(); }));
+    return (M.series || []).filter(function (s2) { return names.indexOf(String(s2.name).toLowerCase()) >= 0; })[0];
+  }
+  function typesSeed(el) {
+    var todo = LS_TYPES.filter(function (x) { return !typeByName(x[0]); });
+    busy(el, true, 'Adding…');
+    todo.reduce(function (pr, x) { return pr.then(function () { return api('seriesSave', { name: x[0], short: x[1], freq: 'asneeded' }); }); }, Promise.resolve())
+      .then(function () { toast(todo.length + ' meeting types added'); M.series = null; L.route(); })
+      .catch(function (e) { busy(el, false); toast(e.message, true); M.series = null; });
+  }
+  function typeSheet(id) {
+    var t = (M.series || []).filter(function (x) { return x.id === id; })[0] || { id: '', name: '', short: '', freq: 'yearly', day: '', setupFrom: '', delegates: [], status: 'active' };
+    var st = { freq: t.freq, dl: t.delegates.slice() };
+    var ms = (M.meetings || []).filter(function (m) { return m.seriesId === t.id && !m.demo && !m.practice; });
+    var g = L.geo(), areas = g.areas.filter(function (a) { return (a.level === 'zone' || a.level === 'field') && a.status !== 'off'; })
+      .sort(function (a, b) { return L.areaPath(a.id).localeCompare(L.areaPath(b.id)); });
+    var dp = String(t.day || '1-6').split('-');
+    var body = function () {
+      return '<label class="l" for="tName">Name</label><input id="tName" value="' + esc(t.name) + '" placeholder="e.g. Men Summit">' +
+        '<label class="l" for="tShort">Short name <span class="sub">(optional)</span></label><input id="tShort" value="' + esc(t.short && t.short !== t.name ? t.short : '') + '" placeholder="e.g. MLR" maxlength="16">' +
+        '<label class="l">How often</label><div class="chips">' + Object.keys(FREQ_L).map(function (k) { return '<button type="button" class="ch' + (st.freq === k ? ' on' : '') + '" data-act="tFreq" data-v="' + k + '">' + FREQ_L[k] + '</button>'; }).join('') + '</div>' +
+        (st.freq === 'monthly' ? '<label class="l">Usual day</label><div style="display:flex;gap:8px"><select id="tWeek">' + WEEKS.map(function (w) { return '<option value="' + w[0] + '"' + (dp[0] === w[0] ? ' selected' : '') + '>' + w[1] + '</option>'; }).join('') + '</select>' +
+          '<select id="tWday">' + WDAYS.map(function (d, i) { return '<option value="' + i + '"' + (Number(dp[1]) === i ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select></div>' : '') +
+        (t.id ? '<label class="l" for="tSetup">Usual setup</label><select id="tSetup"><option value="">— none yet —</option>' + ms.map(function (m) { return '<option value="' + esc(m.id) + '"' + (t.setupFrom === m.id ? ' selected' : '') + '>' + esc(m.short) + '</option>'; }).join('') + '</select>' +
+          '<p class="help">A new meeting of this type starts with that meeting\'s venues, contact numbers, details asked, extra questions, decisions, Zoom time and teams.</p>' : '<p class="help" style="margin-top:12px">After the first meeting of this type, choose it as the usual setup.</p>') +
+        '<label class="l">Zones and fields that may also create it</label><p class="help" style="margin-top:0">Their leaders create and host it for their own centers only. Leave all off for national only.</p>' +
+        (areas.length ? findBox('#tAreas', 'Find a zone or field', areas.length, 9) + '<div class="chips" id="tAreas">' + areas.map(function (a) { return '<button type="button" class="ch' + (st.dl.indexOf(a.id) >= 0 ? ' on' : '') + '" data-act="tDl" data-id="' + esc(a.id) + '" title="' + esc(L.areaPath(a.id)) + '">' + esc(a.name) + ' <span class="sub" style="font-size:11px">' + (a.level === 'zone' ? 'zone' : 'field') + '</span></button>'; }).join('') + '</div>'
+          : '<p class="sub">No zones or fields yet (Centers › Structure).</p>') +
+        (t.id ? '<label class="check" style="margin-top:16px"><input type="checkbox" id="tOff"' + (t.status === 'off' ? ' checked' : '') + '><span>Hide this type<small>Its meetings stay. It is no longer offered for new meetings.</small></span></label>' : '');
+    };
+    L.openSheet(t.id ? t.name : 'New meeting type', body(), '<button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn" id="tSave">' + (t.id ? 'Save' : 'Add type') + '</button>');
+    var keep = function () { t.name = $('tName').value; t.short = $('tShort').value; if ($('tWeek')) dp = [$('tWeek').value, $('tWday').value]; if ($('tSetup')) t.setupFrom = $('tSetup').value; };
+    S.sheetHandler = function (act, el) {
+      if (act === 'tFreq') { keep(); st.freq = el.dataset.v; $('sheetBody').innerHTML = body(); return true; }
+      if (act === 'tDl') { var i = st.dl.indexOf(el.dataset.id); if (i >= 0) st.dl.splice(i, 1); else st.dl.push(el.dataset.id); el.classList.toggle('on'); return true; }
+    };
+    $('tSave').onclick = function () {
+      keep(); var btn = this; busy(btn, true);
+      var p = { id: t.id, name: t.name, short: t.short || t.name, freq: st.freq, day: st.freq === 'monthly' ? dp.join('-') : '', delegates: st.dl };
+      if ($('tSetup')) p.setupFrom = t.setupFrom;
+      if ($('tOff')) p.status = $('tOff').checked ? 'off' : 'active';
+      api('seriesSave', p).then(function () { L.closeSheet(); toast('Saved'); M.series = null; L.route(); }).catch(function (e) { busy(btn, false); toast(e.message, true); });
+    };
+  }
 
   /* ================= one meeting ================= */
   L.views.meeting = function (id) {
@@ -261,9 +446,10 @@
       if (rep) acts.push('<a class="btn soft" href="#/reports/' + esc(m.id) + '">' + I.chart + 'Report</a>');
       if (has('rep.export') && !isPrac(m.id)) acts.push('<button class="btn soft" data-act="exportMeeting" data-id="' + esc(m.id) + '">' + I.download + 'Excel</button>');
       if (String(m.id).indexOf('DEMO-') !== 0 && !isPrac(m.id) && (has('meetings.edit') || has('meetings.assign') || (S.boot.zoomTodo || []).some(function (t) { return t.meetingId === m.id; }))) acts.push('<a class="btn soft" href="#/zoom/' + esc(m.id) + '">' + I.video + 'Zoom</a>');
-      if (has('meetings.edit')) acts.push('<button class="btn ghost" data-act="editMeeting" data-id="' + esc(m.id) + '">Edit</button>');
+      if (m.canManage) acts.push('<button class="btn ghost" data-act="editMeeting" data-id="' + esc(m.id) + '">Edit</button>');
+      if (m.canManage && m.status !== 'closed' && !isPrac(m.id) && String(m.id).indexOf('DEMO-') !== 0) acts.push('<button class="btn ghost" data-act="hostShare" data-id="' + esc(m.id) + '">' + I.share + 'Tell the host centers</button>');
       if (has('reg.import') && !isPrac(m.id)) acts.push('<a class="btn ghost" href="#/import/' + esc(m.id) + '">' + I.upload + 'Import list</a>');
-      if (has('meetings.open')) {
+      if (has('meetings.open') || m.canManage) {
         if (m.status === 'draft') acts.push('<button class="btn" data-act="setStatus" data-v="open" data-id="' + esc(m.id) + '">Open meeting</button>');
         if (m.status === 'open') closeBtn = '<div class="danger-zone"><div style="flex:1;min-width:0"><b>Close the meeting</b><span>Registration stops. Reports stay. You can reopen it.</span></div><button class="btn danger" data-act="setStatus" data-v="closed" data-id="' + esc(m.id) + '" data-name="' + esc(m.name) + '">Close meeting</button></div>';
         if (m.status === 'closed') acts.push('<button class="btn ghost" data-act="setStatus" data-v="open" data-id="' + esc(m.id) + '">Reopen</button>');
@@ -272,27 +458,42 @@
         esc([m.startDate && (m.startDate + (m.endDate && m.endDate !== m.startDate ? ' to ' + m.endDate : '')), m.decisionsOn ? 'Decisions recorded' : ''].filter(Boolean).join(' · ')) + '</p></div><span class="pill ' + st[1] + '">' + st[0] + '</span></div>' +
         '<p class="l">Venues</p>' + (m.venues.length ? '<div class="venues">' + m.venues.map(function (v) {
           var mine = m.myVenues.indexOf(v.id) >= 0 && m.myVenues.length < m.venues.length;
-          return '<div class="venue"><span class="vdot" aria-hidden="true"></span><div style="flex:1;min-width:0"><b>' + esc(v.name) + '</b>' + (mine ? ' <span class="pill g">You</span>' : '') + '<span class="vs">' + esc([v.location, 'run by ' + (v.center || centerName(v.centerId))].filter(Boolean).join(' · ')) + '</span></div></div>';
+          var cts = [v.contact1, v.contact2].filter(Boolean), needD = v.canEdit && !cts.length && m.status !== 'closed';
+          return '<div class="venue"><span class="vdot" aria-hidden="true"></span><div style="flex:1;min-width:0"><b>' + esc(v.name) + '</b>' + (mine ? ' <span class="pill g">You</span>' : '') +
+            (!v.teamOk && (v.canEdit || m.canManage) && m.status !== 'closed' ? ' <span class="pill a">Team not confirmed</span>' : '') +
+            '<span class="vs">' + esc([v.location, 'run by ' + (v.center || centerName(v.centerId))].filter(Boolean).join(' · ')) + '</span>' +
+            (cts.length ? '<span class="vs">Contacts: ' + cts.map(function (c) { return '<a href="tel:' + esc(c) + '">' + esc(c) + '</a>'; }).join(', ') + '</span>' : '') + '</div>' +
+            (v.canEdit && m.status !== 'closed' ? '<button class="btn ' + (needD && !isNatEdit() ? 'warnb' : 'ghost') + ' mini" data-act="venueEdit" data-id="' + esc(v.id) + '">' + (needD && !isNatEdit() ? 'Fill in details' : 'Edit') + '</button>' : '') + '</div>';
         }).join('') + '</div>' : '<p class="sub">No venues yet.' + (has('meetings.edit') ? ' Tap Edit to add them.' : '') + '</p>') +
         (m.questions.length ? '<p class="l">Extra questions</p><p class="sub">' + m.questions.map(function (q) { return esc(q.label); }).join(' · ') + '</p>' : '') + '</div>' +
         (rep ? cardsHTML(rep) + '<div id="mRA"></div>' : '') +
         (notOnTeam ? '<div class="state warn" style="margin-top:12px">You are not on the team for this meeting. Your Center Leader chooses who works the registration desk.</div>' : '') +
         '<div class="acts">' + acts.join('') + '</div>' +
-        (m.status === 'draft' && has('meetings.open') ? '<p class="help" style="margin-top:10px">Registrars see the meeting once it is open.</p>' : '') +
+        (m.status === 'draft' && (has('meetings.open') || m.canManage) ? '<p class="help" style="margin-top:10px">Registrars see the meeting once it is open. The host centers\' leaders can already fill in their venue details and confirm their team.</p>' : '') +
+        (isNatEdit() && !isPrac(m.id) && String(m.id).indexOf('DEMO-') !== 0 && (M.series || []).some(function (t) { return t.id === m.seriesId && t.setupFrom !== m.id; }) ? '<p style="margin-top:10px"><button class="linkbtn" data-act="typeUsual" data-id="' + esc(m.id) + '" data-s="' + esc(m.seriesId) + '">Use this meeting as the usual setup for ' + esc(((M.series || []).filter(function (t) { return t.id === m.seriesId; })[0] || {}).name || 'its type') + '</button></p>' : '') +
         '<div id="mRec"></div><div id="mExtra"></div>' + closeBtn);
       if (rep) { M.raAll = false; drawRegistrars(rep, 'mRA', '', true); }
       if (S.boot.zoomRec && String(m.id).indexOf('DEMO-') !== 0 && !isPrac(m.id)) recLoad(m.id, 'mRec', false);
       if (L.afterMeeting) L.afterMeeting(m);
+      M.cur = m;
+      if (M.justCreated === m.id) { M.justCreated = null; setTimeout(function () { hostShare(m); }, 300); }
     });
   };
 
-  function meetingEditor(m) {
+  function meetingEditor(m, pre) {
     var isDemoId = function (id) { return String(id || '').indexOf('DEMO-') === 0; };
     var demoM = !!(m && isDemoId(m.id));
     var ms = (M.meetings || []).filter(function (x) { return (!m || x.id !== m.id) && isDemoId(x.id) === demoM; });
-    var st = { venues: m ? m.venues.map(function (v) { return { id: v.id, name: v.name, centerId: v.centerId, location: v.location }; }) : [], questions: m ? m.questions.map(function (q) { return { id: q.id, label: q.label, type: q.type, options: q.options.join('\n'), required: q.required, orig: q.options.slice() }; }) : [] };
+    var st = { venues: m ? m.venues.map(function (v) { return { id: v.id, name: v.name, centerId: v.centerId, location: v.location }; }) : pre && pre.venues ? pre.venues.slice() : [], questions: m ? m.questions.map(function (q) { return { id: q.id, label: q.label, type: q.type, options: q.options.join('\n'), required: q.required, orig: q.options.slice() }; }) : [] };
     st.fields = {}; FIELDS.forEach(function (f) { st.fields[f[0]] = (m && m.fieldState && m.fieldState[f[0]]) || (LOCKED.indexOf(f[0]) >= 0 ? 'req' : 'ask'); });
     var allC = (S.cache.centers || []).filter(function (c) { return (c.status === 'active' && isDemoId(c.id) === demoM) || st.venues.some(function (v) { return v.centerId === c.id; }); });
+    // 2.17: types I may create; a zone or field leader only gets their own centers
+    var myTypes = (M.series || []).filter(function (s2) { return (m && s2.id === m.seriesId) || s2.canCreate; });
+    if (!isNatEdit()) {
+      var okC = {}; myTypes.forEach(function (s2) { (s2.centersAllowed || []).forEach(function (c) { okC[c] = 1; }); });
+      allC = allC.filter(function (c) { return okC[c.id]; });
+      st.venues = st.venues.filter(function (v) { return okC[v.centerId]; });
+    }
     if (!m && !st.venues.length) st.venues = allC.map(function (c) { return { name: c.name, centerId: c.id, location: '' }; });
     var vRow = function (v, i) {
       return '<div class="card vrow" style="margin-top:8px;padding:10px 12px"><div style="display:flex;gap:8px"><input class="vname" list="vSug" autocomplete="off" placeholder="Venue, e.g. SKD Stadium" value="' + esc(v.name) + '">' +
@@ -343,20 +544,24 @@
         qs.map(function (q) { return questionHTML(q, '', true); }).join('') + '</div><p class="help">This is how registrars and the self-registration page see the form. Nothing here is saved.</p>';
       Array.prototype.forEach.call($('mPrevBody').querySelectorAll('input,select,textarea,button'), function (x) { x.disabled = true; });
     };
-    var body = '<label class="l">Series</label><div style="display:flex;gap:8px"><select id="mSeries">' + M.series.map(function (s) { return '<option value="' + esc(s.id) + '"' + (m && m.seriesId === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select>' +
-      '<button type="button" class="btn ghost" data-act="newSeries">' + I.plus + 'Series</button></div>' +
-      '<div style="display:flex;gap:10px"><div style="flex:1"><label class="l" for="mYear">Year</label><input id="mYear" inputmode="numeric" maxlength="4" value="' + esc(m ? m.year : String(new Date().getFullYear())) + '"></div>' +
-      '<div style="flex:2"><label class="l" for="mName">Name <span class="sub">(optional)</span></label><input id="mName" value="' + esc(m ? m.name : '') + '" placeholder="e.g. MLR 2026"></div></div>' +
-      '<div style="display:flex;gap:10px"><div style="flex:1"><label class="l" for="mStart">Starts</label><input id="mStart" type="date" value="' + esc(m ? m.startDate : '') + '"></div>' +
-      '<div style="flex:1"><label class="l" for="mEnd">Ends</label><input id="mEnd" type="date" value="' + esc(m ? m.endDate : '') + '"></div></div>' +
+    var selS = m ? m.seriesId : pre ? pre.seriesId : '';
+    var body = (pre ? '<div class="state ok" style="margin-top:12px">Filled in from ' + esc(pre.typeName) + (pre.copyName ? ' (usual setup: ' + esc(pre.copyName) + ')' : '') + '. Check the dates and save; anything can still be changed for this meeting.</div>' : '') +
+      '<label class="l">Meeting type</label><div style="display:flex;gap:8px"><select id="mSeries">' + myTypes.filter(function (s) { return s.status !== 'off' || s.id === selS; }).map(function (s) { return '<option value="' + esc(s.id) + '"' + (selS === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select>' +
+      (isNatEdit() ? '<button type="button" class="btn ghost" data-act="newSeries">' + I.plus + 'Type</button>' : '') + '</div>' +
+      '<div style="display:flex;gap:10px"><div style="flex:1"><label class="l" for="mYear">Year</label><input id="mYear" inputmode="numeric" maxlength="4" value="' + esc(m ? m.year : pre && pre.year ? pre.year : String(new Date().getFullYear())) + '"></div>' +
+      '<div style="flex:2"><label class="l" for="mName">Name <span class="sub">(optional)</span></label><input id="mName" value="' + esc(m ? m.name : pre ? pre.name : '') + '" placeholder="e.g. MLR 2026"></div></div>' +
+      '<div style="display:flex;gap:10px"><div style="flex:1"><label class="l" for="mStart">Starts</label><input id="mStart" type="date" value="' + esc(m ? m.startDate : pre ? pre.startDate : '') + '"></div>' +
+      '<div style="flex:1"><label class="l" for="mEnd">Ends</label><input id="mEnd" type="date" value="' + esc(m ? m.endDate : pre ? pre.endDate : '') + '"></div></div>' +
       '<label class="l">Venues <span class="sub">(this meeting only; each is run by one center\'s team)</span></label>' +
       (allC.length ? '<div id="vList"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn soft" data-act="vAdd">' + I.plus + 'Venue</button>' +
         (ms.length ? '<select id="vCopy" style="flex:1;min-width:150px"><option value="">Copy venues from…</option>' + ms.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.short) + '</option>'; }).join('') + '</select>' : '') + '</div>'
         : '<p class="sub">Add centers first (Centers screen).</p>') +
-      '<label class="check" style="margin-top:12px"><input type="checkbox" id="mDec"' + (m && m.decisionsOn ? ' checked' : '') + '><span>Record decisions at this meeting<small>Center Leaders and Assistants record them. Registrars never see them.</small></span></label>' +
-      (!m ? '<label class="check" style="margin-top:12px"><input type="checkbox" id="mZoom"><span>Create a Zoom meeting for this<small>One Zoom meeting; each venue gets its own join link. Field leaders fill in the email for their venues.</small></span></label>' +
-        '<div id="mZoomBox" class="hidden" style="padding:2px 0 0 30px">' + (S.boot.zoomReady ? zoomFields({ start: '', duration: 180 }) : '<p class="state warn" style="margin-top:8px">Zoom is not connected yet. The Super Admin uses <b>LivingSeed → Set up Zoom</b> in the Sheet. You can also add Zoom later from the meeting page.</p>') + '</div>' : '') +
-      (!m && ms.length ? '<label class="l" for="mCopy">Copy extra questions from</label><select id="mCopy"><option value="">— None —</option>' + ms.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.short) + '</option>'; }).join('') + '</select>' : '') +
+      '<label class="check" style="margin-top:12px"><input type="checkbox" id="mDec"' + ((m && m.decisionsOn) || (!m && pre && pre.decisionsOn) ? ' checked' : '') + '><span>Record decisions at this meeting<small>Center Leaders and Assistants record them. Registrars never see them.</small></span></label>' +
+      (!m && S.boot.zoomReady !== undefined && isNatEdit() ? '<label class="check" style="margin-top:12px"><input type="checkbox" id="mZoom"' + (pre && pre.zoom ? ' checked' : '') + '><span>Create a Zoom meeting for this<small>One Zoom meeting; each venue gets its own join link. Field leaders fill in the email for their venues.</small></span></label>' +
+        '<div id="mZoomBox" class="' + (pre && pre.zoom ? '' : 'hidden') + '" style="padding:2px 0 0 30px">' + (S.boot.zoomReady ? zoomFields({ start: pre && pre.zoom && pre.startDate ? pre.startDate + 'T' + (pre.zoom.time || '09:00') : '', duration: pre && pre.zoom ? pre.zoom.duration : 180 }) : '<p class="state warn" style="margin-top:8px">Zoom is not connected yet. The Super Admin uses <b>LivingSeed → Set up Zoom</b> in the Sheet. You can also add Zoom later from the meeting page.</p>') + '</div>' : '') +
+      (!m && (ms.length || (pre && pre.copyFromId)) ? '<label class="l" for="mCopy">Copy the form (details asked and extra questions) from</label><select id="mCopy"><option value="">— None —</option>' +
+        (pre && pre.copyFromId && !ms.some(function (x) { return x.id === pre.copyFromId; }) ? '<option value="' + esc(pre.copyFromId) + '" selected>' + esc(pre.copyName || 'Usual setup') + '</option>' : '') +
+        ms.map(function (x) { return '<option value="' + esc(x.id) + '"' + (pre && pre.copyFromId === x.id ? ' selected' : '') + '>' + esc(x.short) + '</option>'; }).join('') + '</select>' : '') +
       '<p class="l" style="margin-top:18px">Details asked at this meeting</p><p class="help" style="margin-top:0">“Don\'t ask” only hides it here; nothing already known about a person is deleted.</p><div id="fList" class="card" style="padding:4px 12px"></div>' +
       '<p class="l" style="margin-top:18px">Extra questions for this meeting</p><div id="qList"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button type="button" class="btn soft" data-act="qAdd">' + I.plus + 'Add question</button>' +
       '<button type="button" class="btn ghost" data-act="qForm">Copy from a Google Form</button></div>' +
@@ -412,7 +617,7 @@
         return true;
       }
       if (act === 'newSeries') {
-        var n = prompt('Name of the new series (e.g. SAYCO, Revival Crusade):'); if (!n) return true;
+        var n = prompt('Name of the new meeting type (e.g. Men Summit). How often and its usual setup are set under Meetings › Meeting types.'); if (!n) return true;
         api('seriesSave', { name: n, short: n }).then(function (r) { M.series = null; return loadBasics().then(function () { var sel = $('mSeries'); sel.innerHTML = M.series.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === r.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join(''); toast('Series added'); }); }).catch(function (e) { toast(e.message, true); });
         return true;
       }
@@ -422,14 +627,18 @@
       st.questions = readQs(); drawQs();
       if ($('mPrev').open) drawPreview();
     });
-    if ($('mCopy')) $('mCopy').addEventListener('change', function () { $('qList').style.opacity = this.value ? .4 : 1; });
+    if ($('mCopy')) { $('mCopy').addEventListener('change', function () { $('qList').style.opacity = this.value ? .4 : 1; }); if ($('mCopy').value) $('qList').style.opacity = .4; }
     if ($('mZoom')) $('mZoom').addEventListener('change', function () { $('mZoomBox').classList.toggle('hidden', !this.checked); if (this.checked && $('zStart') && !$('zStart').value && $('mStart').value) $('zStart').value = $('mStart').value + 'T09:00'; });
     $('mSave').onclick = function () {
       var btn = this;
       var venues = $('vList') ? readVs().filter(function (v) { return v.name.trim(); }) : [];
       var copy = $('mCopy') && $('mCopy').value;
       var p = { id: m ? m.id : '', seriesId: $('mSeries').value, year: $('mYear').value, name: $('mName').value, startDate: $('mStart').value, endDate: $('mEnd').value,
-        venues: venues, decisionsOn: $('mDec').checked };
+        venues: venues.map(function (v) {   // 2.17: contact numbers come with the usual venues
+          var pv = pre && pre.venues ? pre.venues.filter(function (x) { return x.centerId === v.centerId && String(x.name).toLowerCase() === String(v.name).trim().toLowerCase(); })[0] : null;
+          if (pv) { v.contact1 = pv.contact1; v.contact2 = pv.contact2; } return v;
+        }), decisionsOn: $('mDec').checked };
+      if (!m && pre && pre.teamFromId) p.teamFromId = pre.teamFromId;
       if (copy) p.copyFromId = copy; else p.questions = readQs();
       if (!copy || st.fieldsTouched) p.fieldState = st.fields;
       if (contactWarn() && !confirm('No phone, email or PH Code is asked at this meeting, so the app cannot tell when someone has come before. Save anyway?')) return;
@@ -457,7 +666,7 @@
         if (!zw) return r;
         busy(btn, true, 'Creating the Zoom meeting…');
         return api('zoomSave', r.id, zw).then(function () { toast('Meeting and Zoom created'); return r; }, function (e) { toast('Meeting created, but Zoom: ' + e.message, true); return r; });
-      }).then(function (r) { L.closeSheet(); if (!zw) toast(m ? 'Saved' : 'Meeting created'); M.meetings = null; location.hash = zw ? '#/zoom/' + r.id : '#/meeting/' + r.id; L.route(); })
+      }).then(function (r) { L.closeSheet(); if (!zw) toast(m ? 'Saved' : 'Meeting created'); M.meetings = null; if (!m) M.justCreated = r.id; location.hash = zw ? '#/zoom/' + r.id : '#/meeting/' + r.id; L.route(); })
         .catch(function (e) { busy(btn, false); if (!e.quiet) toast(e.message, true); });
     };
   }
@@ -638,33 +847,53 @@
     pump();
   }
   var pumping = false;
+  /* 2.17: entries go up to 10 at a time; nothing is thrown away because the server was busy — it is kept and sent again. */
+  var RETRY_CODES = ['NETWORK', 'BUSY', 'ERROR'];
+  function pumpDone(q, res) {
+    var pid = q.payload.personId || q.tmpId;
+    if (res.duplicate) {
+      toast(q.name + ' was already registered at ' + res.duplicate.center + ' by ' + res.duplicate.by + '. Not added twice.', true);
+      CI.regs[pid] = { id: res.duplicate.regId, personId: pid, centerId: '', venueId: '', by: res.duplicate.by, mine: res.duplicate.mine };
+    } else if (res.reg) {
+      if (q.tmpId) { var tp = personById(q.tmpId); if (tp) { tp.id = res.person.id; } delete CI.regs[q.tmpId]; pid = res.person.id; }
+      CI.regs[pid] = res.reg;
+      if (q.payload.decisions) CI.decs[res.reg.id] = q.payload.decisions.slice();
+    }
+  }
+  function pumpDrop(q, e) {
+    delete CI.regs[q.payload.personId || q.tmpId];
+    toast('Not saved: ' + q.name + ' — ' + e.message, true);
+  }
+  function pumpLater(ms) { paintSync(); setTimeout(pump, ms + Math.floor(Math.random() * 4000)); }
   function pump() {
     if (pumping || !CI || !CI.queue.length) return paintSync();
     if (!navigator.onLine) return paintSync();
     pumping = true; paintSync();
-    var q = CI.queue[0];
+    var batch = !M.noBatch && CI.queue.length > 1 ? CI.queue.slice(0, 10) : [CI.queue[0]];
     S.quietCall = true;
-    api('register', q.payload).then(function (res) {
-      CI.queue.shift(); saveQueue();
-      var pid = q.payload.personId || q.tmpId;
-      if (res.duplicate) {
-        toast(q.name + ' was already registered at ' + res.duplicate.center + ' by ' + res.duplicate.by + '. Not added twice.', true);
-        CI.regs[pid] = { id: res.duplicate.regId, personId: pid, centerId: '', venueId: '', by: res.duplicate.by, mine: res.duplicate.mine };
-      } else if (res.reg) {
-        if (q.tmpId) { var tp = personById(q.tmpId); if (tp) { tp.id = res.person.id; } delete CI.regs[q.tmpId]; pid = res.person.id; }
-        CI.regs[pid] = res.reg;
-        if (q.payload.decisions) CI.decs[res.reg.id] = q.payload.decisions.slice();
-      }
-      pumping = false; refreshCount(); drawResultsIfIdle(); pump();
+    var call = batch.length > 1 ? api('registerBatch', batch.map(function (q) { return q.payload; })) : api('register', batch[0].payload).then(function (r) { return [{ ok: true, result: r }]; });
+    call.then(function (out) {
+      var keep = [];
+      batch.forEach(function (q, i) {
+        var o = out[i] || { ok: false, code: 'ERROR', error: 'No answer' };
+        if (o.ok) return pumpDone(q, o.result);
+        q.tries = (q.tries || 0) + 1;
+        if (RETRY_CODES.indexOf(o.code) >= 0 && q.tries < 8) keep.push(q); else pumpDrop(q, o);
+      });
+      CI.queue = keep.concat(CI.queue.slice(batch.length)); saveQueue();
+      pumping = false; refreshCount(); drawResultsIfIdle();
+      if (keep.length) pumpLater(3000); else pump();
     }).catch(function (e) {
       pumping = false;
-      if (e.code === 'NETWORK') { paintSync(); return setTimeout(pump, 15000); }
-      CI.queue.shift(); saveQueue();
-      delete CI.regs[q.payload.personId || q.tmpId];
-      toast('Not saved: ' + q.name + ' — ' + e.message, true);
+      if (batch.length > 1 && /Unknown action/.test(e.message)) { M.noBatch = true; return pump(); }   // older server: one at a time
+      if (e.code === 'NETWORK' || e.code === 'BUSY') return pumpLater(e.code === 'BUSY' ? 3000 : 6000);
+      var q = batch[0]; q.tries = (q.tries || 0) + 1;
+      if (e.code === 'ERROR' && q.tries < 8) return pumpLater(5000);
+      CI.queue.shift(); saveQueue(); pumpDrop(q, e);
       drawResultsIfIdle(); pump();
     });
   }
+
   /* 2.16.2: under the search, while nobody is being searched for: "My registrations", and "By venue" for field leaders and up. */
   function hhmm(at) { var t = String(at || ''); return t.length >= 16 ? (t.slice(0, 10) === todayStr() ? t.slice(11, 16) : t.slice(5, 10).replace('-', '/') + ' ' + t.slice(11, 16)) : ''; }
   function todayStr() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
@@ -707,14 +936,14 @@
     var list = rep.registrars.filter(function (x) { return !people || (x.key !== 'import' && x.key !== 'self'); });
     var today = list.reduce(function (a, x) { return a + (x.today || 0); }, 0);
     if (!list.length) { el.innerHTML = people ? '' : '<div class="card" style="margin-top:12px"><b>Registrars</b><p class="sub">Nothing yet.</p></div>'; return; }
-    var show = M.raAll ? list : list.slice(0, 8);
+    var show = list;   // all rows are drawn; past 8 they stay folded until "Show all" or a search
     el.innerHTML = '<div class="card" style="margin-top:12px"><div class="rhead"><b>Registrars at work</b><span class="sub">Today <b>' + today + '</b></span></div>' +
-      '<p class="sub" style="margin:2px 0 6px">Tap a name to see who they registered.</p><div class="ra-list">' + show.map(function (x) {
+      '<p class="sub" style="margin:2px 0 6px">Tap a name to see who they registered.</p>' + findBox('#' + elId + ' .ra-list', 'Find a registrar', list.length, 9) + '<div class="ra-list' + (M.raAll ? ' all' : '') + '">' + show.map(function (x, ix) {
         var ago = x.last ? agoText(x.last, rep.now) : '';
-        return '<button class="ra-row" data-act="raOpen" data-k="' + esc(x.key) + '" data-m="' + esc(rep.meeting.id) + '" data-c="' + esc(cid || '') + '"><div class="ra-t"><div class="n">' + esc(x.name) + '</div>' +
+        return '<button class="ra-row' + (ix >= 8 ? ' ra-more' : '') + '" data-act="raOpen" data-k="' + esc(x.key) + '" data-m="' + esc(rep.meeting.id) + '" data-c="' + esc(cid || '') + '"><div class="ra-t"><div class="n">' + esc(x.name) + '</div>' +
           '<div class="m">' + esc([(x.venues || []).slice(0, 2).join(', ') + ((x.venues || []).length > 2 ? ' +' + (x.venues.length - 2) : ''), ago ? 'last ' + ago : ''].filter(Boolean).join(' · ')) + '</div></div>' +
           '<div class="ra-n"><b>' + x.count + '</b><span>' + (x.today ? x.today + ' today' : 'total') + '</span></div></button>';
-      }).join('') + '</div>' + (list.length > show.length ? '<button class="linkbtn" data-act="raAll">Show all ' + list.length + '</button>' : '') + '</div>';
+      }).join('') + '</div>' + (list.length > 8 && !M.raAll ? '<button class="linkbtn" data-act="raAll">Show all ' + list.length + '</button>' : '') + '</div>';
   }
   function registrarSheet(key, mid, cid) {
     L.openSheet('Registered by…', '<div class="hint"><span class="spin dark"></span> Loading…</div>', '<button class="btn ghost" data-act="closeSheet">Close</button>');
@@ -1127,7 +1356,12 @@
   });
   L.homeTop = function (b) {
     if (b.zoomRec) setTimeout(recHome, 0);
-    return (b.zoomRec ? '<div id="hRec"></div>' : '') + (b.zoomTodo || []).filter(function (t) { return t.done < t.venues; }).map(function (t) {
+    var vt = (b.venueTodo || []).filter(function (t) { return t.need.length; });
+    return (b.zoomRec ? '<div id="hRec"></div>' : '') + vt.map(function (t) {   // 2.17: new meeting at my center: fill in the venue, confirm the team
+      var what = t.need.indexOf('details') >= 0 && t.need.indexOf('team') >= 0 ? 'Fill in your venue details and two contact numbers, then confirm your team.'
+        : t.need.indexOf('details') >= 0 ? 'Fill in your venue details and two contact numbers.' : 'Confirm your team for this meeting.';
+      return '<a class="card vtodo" href="#/meeting/' + esc(t.meetingId) + '"><span class="ic">' + I.meetings + '</span><div style="flex:1;min-width:0"><b>' + esc(t.meeting) + ' · ' + esc(t.venue) + '</b><p class="sub">' + esc((t.draft ? 'New meeting. ' : '') + what) + '</p></div></a>';
+    }).join('') + (b.zoomTodo || []).filter(function (t) { return t.done < t.venues; }).map(function (t) {
       return '<a class="card ztodo" href="#/zoom/' + esc(t.meetingId) + '"><span class="ic">' + I.video + '</span><div style="flex:1;min-width:0"><b>Zoom links for ' + esc(t.name) + '</b><p class="sub">' + t.done + ' of ' + t.venues + ' venue' + (t.venues === 1 ? '' : 's') + ' done. Fill in the email for each venue.</p></div><span class="pill a">' + (t.venues - t.done) + ' to do</span></a>';
     }).join('');
   };
@@ -1177,7 +1411,7 @@
       var st = l ? '<span class="pill g">✓ Link sent</span>' : sv ? '<span class="pill b">Not sent yet</span>' : d.zoom ? '<span class="pill a">To do</span>' : '';
       var body = '';
       if (l) {
-        var msg = '*LivingSeed · ' + m.name + '*\nZoom link for ' + v.venue + (v.center && v.center !== v.venue ? ' (' + v.center + ')' : '') + ':\n' + l.joinUrl + (d.zoom ? '\n' + zoomWhen(d.zoom) : '') + '\nThis link is for this venue only and works on one device at a time.';
+        var msg = '*LivingSeed · ' + m.name + '*\nZoom link for ' + v.venue + (v.center && v.center !== v.venue ? ' (' + v.center + ')' : '') + ':\n' + l.joinUrl + (d.zoom ? '\n' + zoomWhen(d.zoom) : '') + '\nThis link is for this venue only and works on one device at a time.' + (v.contacts && v.contacts.length ? '\nVenue contacts: ' + v.contacts.join(', ') : '');
         body += '<p class="sub" style="margin-top:6px">Sent to <b>' + esc(l.email) + '</b>' + (l.by ? ' by ' + esc(l.by) : '') + '</p>' +
           '<div class="zlink"><input readonly value="' + esc(l.joinUrl) + '"><button class="btn soft mini" data-act="zoomCopy" data-v="' + esc(l.joinUrl) + '">Copy</button>' +
           '<a class="btn soft mini" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(msg) + '">WhatsApp</a></div>';
@@ -1525,7 +1759,7 @@
   }
   function repTabs(on, mid, cid) {
     var t = function (k, label) { return '<button type="button" class="ch' + (on === k ? ' on' : '') + '" data-act="repTab" data-v="' + k + '" data-m="' + esc(mid || '') + '" data-c="' + esc(cid || '') + '">' + label + '</button>'; };
-    return '<div class="chips rtabs">' + t('meeting', 'This meeting') + t('questions', 'Questions') + t('years', 'Year to year') + '</div>';
+    return '<div class="chips rtabs">' + t('meeting', 'This meeting') + t('questions', 'Questions') + t('years', 'Over time') + '</div>';
   }
   function demoCard(ms) {
     if (!has('system.settings')) return '';
@@ -1620,7 +1854,7 @@
   /* year to year: one series over the years */
   function drawYears() {
     var d = M.repData, t = d.years, cid = d.cid, mt = t.meetings, demo = String(d.sid).indexOf('DEMO-') === 0;
-    setTitle('Reports · ' + t.series + ' year to year');
+    setTitle('Reports · ' + t.series + (t.freq === 'monthly' ? ' month by month' : ' year to year'));
     var areaOpts = ['region', 'zone', 'field'].map(function (lv) {
       var list = (t.perArea || []).filter(function (a) { return a.level === lv; });
       return list.length ? '<optgroup label="' + { region: 'Regions', zone: 'Zones', field: 'Fields' }[lv] + '">' + list.map(function (a) { return '<option value="' + esc(a.id) + '"' + (a.id === cid ? ' selected' : '') + '>' + esc(a.name) + '</option>'; }).join('') + '</optgroup>' : '';
@@ -1691,6 +1925,15 @@
     }
     switch (act) {
       case 'newMeeting': return loadBasics().then(function () { meetingEditor(null); });
+      case 'typeCreate': return typeCreate(el.dataset.id);
+      case 'typeEdit': return typeSheet(el.dataset.id);
+      case 'typesSeed': return typesSeed(el);
+      case 'hostShare': return M.cur && M.cur.id === el.dataset.id ? hostShare(M.cur) : null;
+      case 'venueEdit': { var cv = M.cur && M.cur.venues.filter(function (x) { return x.id === el.dataset.id; })[0]; return cv ? venueSheet(M.cur, cv) : null; }
+      case 'typeUsual':
+        if (!confirm('New meetings of this type will start with this meeting\'s venues, contact numbers, form, decisions, Zoom time and teams. Continue?')) return;
+        busy(el, true, 'Saving…');
+        return api('seriesSave', { id: el.dataset.s, setupFrom: el.dataset.id }).then(function () { toast('Saved as the usual setup'); M.series = null; L.route(); }).catch(function (x) { busy(el, false); toast(x.message, true); });
       case 'editMeeting': return Promise.all([api('meetingGet', el.dataset.id), loadBasics(), M.meetings ? null : api('meetingsList').then(function (r) { M.meetings = r; })]).then(function (r) { meetingEditor(r[0]); }).catch(function (x) { toast(x.message, true); });
       case 'setStatus': {
         var v = el.dataset.v;

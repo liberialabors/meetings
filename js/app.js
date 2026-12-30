@@ -1,7 +1,7 @@
 /* LivingSeed Meetings — app (phase 1: single login, team, roles, centers) */
 (function () {
   'use strict';
-  var APP_VERSION = '2.16.2';
+  var APP_VERSION = '2.17.0';
   var CFG = window.LS_CONFIG || {};
   var API_URL = String(CFG.API_URL || '').trim();
   var SESSION_KEY = 'ls_session', LASTWAY_KEY = 'ls_lastWay';
@@ -355,7 +355,18 @@
   }
 
   function setView(h) { var v = $('view'); if (v) v.innerHTML = h; }
-  function failView(e) { setView('<div class="hint"><p class="err">' + esc(e.message) + '</p><button class="btn soft" data-act="reroute" style="margin-top:12px">Try again</button></div>'); }
+  function failView(e) {
+    // 2.17: when the server is busy (or the connection drops) the screen tries again by itself, up to 3 times
+    if ((e.code === 'NETWORK' || e.code === 'BUSY') && navigator.onLine !== false) {
+      if (S.autoFor !== location.hash) { S.autoFor = location.hash; S.autoTries = 0; }
+      if (S.autoTries < 3) {
+        S.autoTries++; var rid = S.rid, wait = 4 + S.autoTries * 2;
+        setView('<div class="hint"><span class="spin dark"></span> The server is busy. Trying again in ' + wait + ' seconds…</div>');
+        return setTimeout(function () { if (rid === S.rid && !($('sheet') && $('sheet').classList.contains('show'))) route(); }, wait * 1000);
+      }
+    }
+    setView('<div class="hint"><p class="err">' + esc(e.message) + '</p><button class="btn soft" data-act="reroute" style="margin-top:12px">Try again</button></div>');
+  }
 
   /* ---------------- home ---------------- */
   function viewHome() {

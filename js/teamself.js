@@ -56,7 +56,8 @@
           var help = r.others.filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
           return '<button class="item" data-act="teamOpen" data-i="' + i + '"><div class="t"><div class="n">' + esc(r.name) + '</div><div class="m">' +
             esc((own.length ? own.join(', ') : 'The whole ' + r.center + ' team (' + r.team.length + ')') + (help.length ? ' + helpers: ' + help.join(', ') : '')) + '</div></div><span class="pill' + (r.chosen.length ? ' g' : '') + '">' +
-            (own.length ? own.length + ' chosen' : 'All') + (help.length ? ' +' + help.length : '') + '</span></button>';
+            (own.length ? own.length + ' chosen' : 'All') + (help.length ? ' +' + help.length : '') + '</span></button>' +
+            (r.teamOk ? '' : '<div class="state warn team-ok"><span>Team not confirmed yet. Check it, then confirm.</span><button class="btn mini" data-act="teamConfirm" data-i="' + i + '">Confirm team</button></div>');
         }).join('') + '</div>';
     }).catch(function (e) { var c = $('teamCard'); if (c) c.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; });
   }
@@ -130,6 +131,11 @@
         .catch(function (x) { busy(el, false); toast(x.message, true); });
     } else if (act === 'teamOpen') {
       teamSheet(Number(el.dataset.i));
+    } else if (act === 'teamConfirm') {   // 2.17: the team carried over from last time is confirmed as it is
+      var tr = T.team[Number(el.dataset.i)];
+      busy(el, true, 'Confirming…');
+      api('assignmentsSave', T.m.id, tr.venueId, tr.chosen).then(function () { toast('Team confirmed for ' + tr.name); loadTeam(T.m); L.S.boot.venueTodo = (L.S.boot.venueTodo || []).map(function (t) { if (t.venueId === tr.venueId) t.need = t.need.filter(function (n) { return n !== 'team'; }); return t; }); })
+        .catch(function (x) { busy(el, false); toast(x.message, true); });
     } else if (act === 'pAccept' || act === 'pReject') {
       var x = T.pend[Number(el.dataset.i)];
       if (act === 'pReject' && !confirm('Turn down ' + fullName(x.person) + '? They are not registered.')) return;

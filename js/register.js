@@ -36,7 +36,7 @@
     var field = function (k, html) { return on(k) ? html : ''; };
     frame('<h2>Register yourself</h2><p class="sub" style="margin-top:4px">' + esc([INFO.startDate, INFO.endDate && INFO.endDate !== INFO.startDate ? 'to ' + INFO.endDate : ''].filter(Boolean).join(' ')) +
       '. A leader confirms you.</p>' +
-      '<label class="l">Where will you attend?</label><select id="fCenter"><option value="">Choose…</option>' + INFO.venues.map(function (v) { return '<option value="' + esc(v.id) + '">' + esc(v.name + (v.location ? ' · ' + v.location : '')) + '</option>'; }).join('') + '</select>' +
+      '<label class="l">Where will you attend?</label><select id="fCenter"><option value="">Choose…</option>' + INFO.venues.map(function (v) { return '<option value="' + esc(v.id) + '">' + esc(v.name + (v.location ? ' · ' + v.location : '')) + '</option>'; }).join('') + '</select>' + '<p class="help" id="fVc"></p>' +
       (INFO.titles.length && on('title') ? '<label class="l">Title' + opt('title') + '</label>' + chips('title', INFO.titles) : '') +
       input('fFirst', 'First name') + field('middle_name', input('fMiddle', 'Middle name', 'text', false)) +
       input('fLast', 'Last name') +
@@ -59,6 +59,11 @@
       else b.classList.toggle('on');
     });
     document.getElementById('fSend').onclick = send;
+    // 2.17: the venue's contact numbers, once chosen
+    document.getElementById('fCenter').addEventListener('change', function () {
+      var v = INFO.venues.filter(function (x) { return x.id === this.value; }, this)[0], el = document.getElementById('fVc');
+      el.textContent = v && v.contacts && v.contacts.length ? 'Questions? Call ' + v.contacts.join(' or ') : '';
+    });
   }
   function picked(root, n) {
     var g = root.querySelector('.chips[data-n="' + n + '"]'); if (!g) return [];
