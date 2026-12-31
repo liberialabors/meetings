@@ -594,7 +594,7 @@
       return '<label class="l" for="tName">Name</label><input id="tName" value="' + esc(t.name) + '" placeholder="e.g. Men Summit">' +
         '<label class="l" for="tShort">Short name <span class="sub">(optional)</span></label><input id="tShort" value="' + esc(t.short && t.short !== t.name ? t.short : '') + '" placeholder="e.g. MLR" maxlength="16">' +
         '<label class="l">Who it is for</label><div class="chips">' + [['women', 'Women only'], ['men', 'Men only'], ['general', 'Everyone (general)']].map(function (a) { var on = (st.aud || t.audience || 'general') === a[0]; return '<button type="button" class="ch' + (on ? ' on' : '') + '" data-act="tAud" data-v="' + a[0] + '">' + a[1] + '</button>'; }).join('') + '</div>' +
-        '<p class="help">Reports add up women\'s, men\'s and general meetings. At a women only (or men only) meeting the desk asks before registering a man (or a woman).</p>' +
+        '<p class="help">Reports add up women\'s, men\'s and general meetings. A women only meeting registers no men, and a men only meeting no women.</p>' +
         '<label class="l">How often</label><div class="chips">' + Object.keys(FREQ_L).map(function (k) { return '<button type="button" class="ch' + (st.freq === k ? ' on' : '') + '" data-act="tFreq" data-v="' + k + '">' + FREQ_L[k] + '</button>'; }).join('') + '</div>' +
         (st.freq === 'monthly' ? '<label class="l">Usual day</label><div style="display:flex;gap:8px"><select id="tWeek">' + WEEKS.map(function (w) { return '<option value="' + w[0] + '"' + (dp[0] === w[0] ? ' selected' : '') + '>' + w[1] + '</option>'; }).join('') + '</select>' +
           '<select id="tWday">' + WDAYS.map(function (d, i) { return '<option value="' + i + '"' + (Number(dp[1]) === i ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select></div>' : '') +
@@ -937,7 +937,8 @@
         }), decisionsOn: $('mDec').checked, audience: st.aud };
       if (!m && pre && pre.teamFromId) p.teamFromId = pre.teamFromId;
       if (isNatEdit() && $('mVa') && !$('vaBlock').classList.contains('hidden')) p.venueAreas = vaIsAll() ? ['ALL'] : st.va;
-      if (!vShown && !m && !st.va.length && !(venues && venues.length) && !confirm('No region, zone or field is ticked, so nobody can add centers yet. Save anyway?')) return;
+      // 2.22: nothing ticked (new or changed): only national adds this meeting's centers, on the meeting page
+      if (p.venueAreas && !p.venueAreas.length && !(!m && venues && venues.length) && !confirm('No region, zone or field is ticked, so no field will see this meeting or add centers to it.\n\nOnly national can add its centers, on the meeting page (Add a center).' + (m && m.venues.length ? ' The ' + m.venues.length + ' center' + (m.venues.length === 1 ? '' : 's') + ' already added stay.' : '') + '\n\nSave anyway?')) return;
       if (copy) p.copyFromId = copy; else p.questions = readQs();
       if (!copy || st.fieldsTouched) p.fieldState = st.fields;
       if (contactWarn() && !confirm('No phone, email or PH Code is asked at this meeting, so the app cannot tell when someone has come before. Save anyway?')) return;
@@ -1034,6 +1035,9 @@
     var otherCenter = r && !r.mine;
     var fields = meetingFields(d.meeting, M.idx.fields);
     var vals = p || {};
+    // 2.22: a new person at a women only (or men only) meeting: only that gender is offered, already chosen
+    var onlyG = d.meeting.audience === 'women' ? 'Female' : d.meeting.audience === 'men' ? 'Male' : '';
+    if (onlyG && !p) { fields = fields.map(function (f) { if (f.k !== 'gender') return f; var c = {}; for (var k in f) c[k] = f[k]; c.o = [onlyG]; return c; }); vals = { gender: onlyG }; }
     var title = r && r.title ? r.title : (p ? p.title : '');
     var answers = r && r.answers ? r.answers : {};
     var decOn = d.canRecordDecisions && !(r && r.pending);
@@ -1098,9 +1102,9 @@
         if (lm.strong.length && !S.confirmNew) { showMatches(f, true); return toast('This may already be someone on the list. Choose below.', true); }
       }
       S.confirmNew = false;
-      var aud = d.meeting.audience;   // 2.20: a man at a women only meeting (or a woman at a men only one) is asked about, never blocked
-      if (!editing && ((aud === 'women' && f.gender === 'Male') || (aud === 'men' && f.gender === 'Female')) &&
-        !confirm(aud === 'women' ? 'This is a women\'s meeting. Register him anyway?' : 'This is a men\'s meeting. Register her anyway?')) return;
+      var aud = d.meeting.audience;   // 2.22: men are not registered at a women only meeting, nor women at a men only one
+      if ((!editing || f.gender !== (p || {}).gender) && ((aud === 'women' && f.gender === 'Male') || (aud === 'men' && f.gender === 'Female')))
+        return toast(aud === 'women' ? 'This meeting is for women only. Men cannot be registered here.' : 'This meeting is for men only. Women cannot be registered here.', true);
       var vOn = $('ciVenues') ? $('ciVenues').querySelector('.ch.on') : null;
       if ($('ciVenues') && !vOn) return toast('Choose the center.', true);
       var venueId = vOn ? vOn.dataset.v : (r ? r.venueId : CI.venue) || (d.venues[0] || {}).id;

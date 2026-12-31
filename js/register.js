@@ -40,7 +40,8 @@
       (INFO.titles.length && on('title') ? '<label class="l">Title' + opt('title') + '</label>' + chips('title', INFO.titles) : '') +
       input('fFirst', 'First name') + field('middle_name', input('fMiddle', 'Middle name', 'text', false)) +
       input('fLast', 'Last name') +
-      '<label class="l">Gender</label>' + chips('gender', ['Male', 'Female']) +
+      '<label class="l">Gender</label>' + (INFO.audience === 'women' ? chips('gender', ['Female']).replace('class="ch"', 'class="ch on"') + '<p class="help">This meeting is for women only.</p>'
+        : INFO.audience === 'men' ? chips('gender', ['Male']).replace('class="ch"', 'class="ch on"') + '<p class="help">This meeting is for men only.</p>' : chips('gender', ['Male', 'Female'])) +
       (phones ? '<div class="row2">' + field('phone1', '<div>' + input('fP1', 'Phone (Orange)', 'tel', false, '0777 123 456') + '</div>') + field('phone2', '<div>' + input('fP2', 'Phone (Lonestar)', 'tel', false, '0886 123 456') + '</div>') + '</div>' +
         '<p class="help">Give at least one phone number.</p>' : '') +
       field('dob', input('fDob', 'Date of birth', 'date')) +
