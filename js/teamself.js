@@ -52,7 +52,7 @@
       var card = $('teamCard'); if (!card) return;
       card.innerHTML = '<h3>Team for this meeting</h3><p class="sub">Who works the registration desk at each center. Leaders can always register people.</p><div class="list" style="margin-top:10px">' +
         rows.map(function (r, i) {
-          var lead = (r.leaders || []).filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
+          var lead = (r.leaders || []).filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name + (u.role && u.role !== 'Center Leader' ? ' (' + u.role + ')' : ''); });
           var own = r.team.filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
           var help = r.others.filter(function (u) { return r.chosen.indexOf(u.id) >= 0; }).map(function (u) { return u.name; });
           var whole = r.field ? 'All registrars of ' + r.field + ' (' + r.team.length + ')' : 'The whole ' + r.center + ' team (' + r.team.length + ')';
@@ -66,10 +66,11 @@
 
   function teamSheet(i) {
     var r = T.team[i];
-    var box = function (u, sub) { return '<label class="check" data-n="' + esc(String(u.name).toLowerCase()) + '"><input type="checkbox" data-u="' + esc(u.id) + '"' + (r.chosen.indexOf(u.id) >= 0 ? ' checked' : '') + '><span>' + esc(u.name) + '<small>' + esc(sub) + '</small></span></label>'; };
+    var box = function (u, sub, me) {   // 2.23: me = the leader who is signed in ticks himself
+       return '<label class="check" data-n="' + esc(String(u.name).toLowerCase()) + '"><input type="checkbox" data-u="' + esc(u.id) + '"' + (r.chosen.indexOf(u.id) >= 0 ? ' checked' : '') + '><span>' + (me ? '<b>Me:</b> ' : '') + esc(u.name) + '<small>' + esc(sub) + '</small></span></label>'; };
     var home = r.field || r.center;   // 2.20: the registrars of the center's field are its team
     var body = '<p class="sub" style="margin-top:12px">Tick the center leader and the registrars who work <b>' + esc(r.name) + '</b> for ' + esc(T.m.name) + '. Tick no registrar to let all of ' + esc(home) + ' work it.</p>' +
-      ((r.leaders || []).length ? '<p class="l">Center leader</p><div class="checks">' + r.leaders.map(function (u) { return box(u, u.role); }).join('') + '</div>' : '') +
+      ((r.leaders || []).length ? '<p class="l">Center leader</p><div class="checks">' + r.leaders.map(function (u) { return box(u, u.role, S.boot.me.id === u.id); }).join('') + '</div>' : '') +
       '<p class="l">Registrars of ' + esc(home) + '</p>' +
       (r.team.length ? '<div class="checks">' + r.team.map(function (u) { return box(u, u.role); }).join('') + '</div>' : '<p class="sub">No registrars in ' + esc(home) + ' yet. Add them in Team, placed in the field.</p>') +
       (r.others.length ? '<p class="l">Helpers from elsewhere</p><input id="teamQ" type="search" placeholder="Search a name…" style="margin-bottom:6px"><div class="checks" id="teamOthers">' +

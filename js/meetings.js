@@ -644,6 +644,7 @@
           return '<div class="card" style="margin-top:10px"><div style="display:flex;align-items:center;gap:10px"><a style="flex:1;min-width:0" href="#/meeting/' + esc(x.meetingId) + '"><b>' + esc(x.name) + '</b><span class="sub" style="display:block">' + esc([x.date, x.venue !== c.name ? x.venue : '', x.location].filter(Boolean).join(' · ')) + '</span></a><span class="pill ' + st[1] + '">' + st[0] + '</span></div>' +
             '<p style="margin-top:8px">' + (x.children !== null ? '<b>' + x.children + '</b> children' : '<b>' + x.total + '</b> registered · ' + x.male + ' men · ' + x.female + ' women · ' + x.newcomers + ' first time') + '</p>' +
             (x.registrars.length ? '<p class="sub">Registered by: ' + x.registrars.map(function (r) { return esc(r.name) + ' (' + r.n + ')'; }).join(', ') + '</p>' : '') +
+            ((x.led || []).length ? '<p class="sub">Led by: ' + x.led.map(function (l) { return esc(l.name) + (l.role && l.role !== 'Center Leader' ? ' (' + esc(l.role) + ')' : ''); }).join(', ') + '</p>' : '') +
             (x.team.length ? '<p class="sub">Team: ' + esc(x.team.join(', ')) + '</p>' : '') +
             (c.canExport && x.total && x.children === null ? '<div class="acts" style="margin-top:8px"><button class="btn soft mini" data-act="exportMeeting" data-id="' + esc(x.meetingId) + '" data-c="' + esc(c.id) + '">' + I.download + 'Excel</button></div>' : '') + '</div>';
         }).join('') : '<div class="hint">No meeting here yet.</div>'));
@@ -674,7 +675,7 @@
         if (m.status === 'closed') acts.push('<button class="btn ghost" data-act="setStatus" data-v="open" data-id="' + esc(m.id) + '">Reopen</button>');
       }
       view(pracBar(m.id) + '<div class="card"><div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><h2>' + esc(m.name) + '</h2><p class="sub">' +
-        esc([m.startDate && (m.startDate + (m.endDate && m.endDate !== m.startDate ? ' to ' + m.endDate : '')), m.audience === 'women' ? 'Women only' : m.audience === 'men' ? 'Men only' : '', m.decisionsOn ? 'Decisions recorded' : ''].filter(Boolean).join(' · ')) + '</p></div><span class="pill ' + st[1] + '">' + st[0] + '</span></div>' +
+        esc([m.startDate && (m.startDate + (m.endDate && m.endDate !== m.startDate ? ' to ' + m.endDate : '')), m.audience === 'women' ? 'Women only' : m.audience === 'men' ? 'Men only' : '', m.decisionsOn && ['dec.record', 'dec.seeNames', 'dec.totals'].some(has) ? 'Decisions recorded' : ''].filter(Boolean).join(' · ')) + '</p></div><span class="pill ' + st[1] + '">' + st[0] + '</span></div>' +
         (m.outreach ? '<p class="sub" style="margin-top:6px">Outreach · ' + esc(m.outreach.category) + ' · ' + esc(m.outreach.area) + '</p>' + (m.outreach.description ? '<p style="margin-top:6px;font-size:14.5px">' + esc(m.outreach.description) + '</p>' : '') : '') +
         (vaSummary(m.venueAreas) ? '<p class="sub" style="margin-top:6px">Taking part (they add their centers): ' + esc(vaSummary(m.venueAreas)) + '</p>' : '') +
         '<p class="l">Centers</p>' + (m.venues.length ? '<div class="venues">' + m.venues.map(function (v) {
@@ -683,6 +684,7 @@
           return '<div class="venue"><span class="vdot" aria-hidden="true"></span><div style="flex:1;min-width:0">' + (v.canEdit || m.canManage || isNatEdit() || (has('rep.center') && m.myCenters.indexOf(v.centerId) >= 0) ? '<a href="#/center/' + esc(v.centerId) + '"><b>' + esc(v.name) + '</b></a>' : '<b>' + esc(v.name) + '</b>') + (mine ? ' <span class="pill g">You</span>' : '') +
             (!v.teamOk && (v.canEdit || m.canManage) && m.status !== 'closed' ? ' <span class="pill a">Team not confirmed</span>' : '') +
             '<span class="vs">' + esc([v.location, v.field ? v.field + ' field' : (v.center && v.center !== v.name ? v.center : '')].filter(Boolean).join(' · ')) + '</span>' +
+            ((v.leaders || []).length ? '<span class="vs">Center leader: ' + v.leaders.map(function (l) { return '<b>' + esc(l.name) + '</b>' + (l.role && l.role !== 'Center Leader' ? ' (' + esc(l.role) + ')' : ''); }).join(', ') + '</span>' : '') +
             (cts.length ? '<span class="vs">Contacts: ' + cts.map(function (c) { return '<a href="tel:' + esc(c) + '">' + esc(c) + '</a>'; }).join(', ') + '</span>' : '') + '</div>' +
             (v.canEdit && m.status !== 'closed' ? '<button class="btn ' + (needD && !isNatEdit() ? 'warnb' : 'ghost') + ' mini" data-act="venueEdit" data-id="' + esc(v.id) + '">' + (needD && !isNatEdit() ? 'Fill in details' : 'Edit') + '</button>' : '') + '</div>';
         }).join('') + '</div>' : '<p class="sub">No centers yet.' + ((m.venueFields || []).length ? ' Add your center below.' : m.canManage ? ' Tap Edit to add them.' : '') + '</p>') +
